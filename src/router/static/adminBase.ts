@@ -22,11 +22,17 @@ const adminBaseRoute: RouteRecordRaw = {
     name: 'admin',
     component: () => import('/@/layouts/backend/index.vue'),
     // 直接重定向到 loading 路由
-    redirect: adminBaseRoutePath + '/loading',
+    redirect: (to) => ({ name: 'adminMainLoading', query: to.query }),
     meta: {
         title: `pagesTitle.admin`,
     },
     children: [
+        {
+            // Stable entry URL; the authorized RBAC menu supplies the actual destination path.
+            path: 'open',
+            name: 'workflowOpen',
+            redirect: (to) => ({ name: 'adminMainLoading', query: to.query }),
+        },
         {
             path: 'loading/:to?',
             name: 'adminMainLoading',

@@ -140,7 +140,8 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted } from "vue"
+import { ref, computed, reactive, onMounted, onBeforeUnmount, watch } from "vue"
+import { useRoute } from "vue-router"
 import {
   Document,
   View,
@@ -163,8 +164,10 @@ import {
   terminateProcess,
 } from "/@/api/workflow/processApi"
 import { businessTypeMap } from "/@/components/todo/workflowConstants"
+import { createWorkflowLinkOpener, WorkflowLinkError } from "/@/workflow-shared/workflowDeepLink.js"
 
 const adminInfo = useAdminInfo()
+const route = useRoute()
 
 // ── 状态 ──────────────────────────────────────
 const appList           = ref([])
@@ -331,8 +334,10 @@ const currentFlowData = ref(null)
 const currentNodes    = ref([])
 const flowLoading     = ref(false)
 const nodesLoading    = ref(false)
+let drawerRequestVersion = 0
 
-const openViewDrawer = async (row) => {
+const openViewDrawer = async (row, progressSnapshot) => {
+  const requestVersion = ++drawerRequestVersion
   const snapshot = { ...row }
 
   currentAppInfo.value = {
@@ -351,8 +356,9 @@ const openViewDrawer = async (row) => {
 
   const [flowRes, nodesRes] = await Promise.allSettled([
     getFlowRender(snapshot.businessId),
-    getProcessProgress(snapshot.businessId),
+    progressSnapshot ? Promise.resolve(progressSnapshot) : getProcessProgress(snapshot.businessId),
   ])
+  if (requestVersion !== drawerRequestVersion) return
 
   flowLoading.value = false
   if (flowRes.status === "fulfilled") currentFlowData.value = flowRes.value
@@ -401,8 +407,28 @@ const confirmWithdraw = (row) => {
 }
 
 // ── 初始化 ────────────────────────────────────
+const linkOpener = createWorkflowLinkOpener({
+  getProcessProgress,
+  openApplication: progress => openViewDrawer(progress, progress),
+  onError: error => {
+    if (error instanceof WorkflowLinkError) ElMessage.warning(error.message)
+  },
+})
+
+function openRouteApplication() {
+  drawerRequestVersion++
+  drawerVisible.value = false
+  return linkOpener.open(route.query, 'application')
+}
+
 onMounted(() => {
   loadAppList()
+  openRouteApplication()
+})
+watch(() => route.query, openRouteApplication)
+onBeforeUnmount(() => {
+  linkOpener.cancel()
+  drawerRequestVersion++
 })
 </script>
 

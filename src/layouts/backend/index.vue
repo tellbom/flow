@@ -26,6 +26,8 @@ import { isEmpty } from "lodash-es";
 import { setNavTabsWidth } from "/@/utils/layout";
 import adminBaseRoute from "/@/router/static/adminBase";
 import { ensureKeycloakSession } from "/@/utils/keycloak";
+import { ElMessage } from 'element-plus'
+import { getWorkflowRouteQuery, readWorkflowLink, saveWorkflowLink, findWorkflowMenuTarget, workflowLinkStorageKey } from '/@/workflow-shared/workflowDeepLink.js'
 
 defineOptions({
   components: { Default, Classic, Streamline, Double },
@@ -43,6 +45,11 @@ const state = reactive({
 });
 
 onMounted(async () => {
+  try {
+    saveWorkflowLink(window.sessionStorage, readWorkflowLink(getWorkflowRouteQuery(route)))
+  } catch (error) {
+    ElMessage.warning((error as Error).message)
+  }
   if (!adminInfo.token) return router.push({ name: "adminLogin" });
   const authenticated = await ensureKeycloakSession();
   if (!authenticated) return router.push({ name: "adminLogin" });
@@ -78,6 +85,22 @@ const init = async () => {
   handleAdminRoute(menus)
 
   nextTick(() => {
+    try {
+      const link = readWorkflowLink(getWorkflowRouteQuery(route))
+      if (link) {
+        window.sessionStorage.removeItem(workflowLinkStorageKey)
+        const target = findWorkflowMenuTarget(navTabs.state.tabsViewRoutes, link)
+        if (!target) {
+          ElMessage.warning('您没有对应待办或申请页面的访问权限。')
+          return
+        }
+        if (target.path !== route.path) router.replace(target)
+        return
+      }
+    } catch (error) {
+      ElMessage.warning((error as Error).message)
+      return
+    }
     // 预跳转到上次路径
     if (route.params.to) {
       const lastRoute = JSON.parse(route.params.to as string)

@@ -6,7 +6,7 @@
                 <div class="hero-left">
                     <div class="hero-badge">
                         <span class="badge-dot"></span>
-                        <span>死信任务中心 (DeadLetter)</span>
+                        <span>业务回调失败投递中心</span>
                     </div>
                     <h1 class="hero-title">失败投递管理</h1>
                 </div>
@@ -29,12 +29,12 @@
             </div>
             <div class="info-body">
                 <div class="info-title-row">
-                    <span class="info-title">死信任务处理说明</span>
-                    <span class="info-tag">Flowable Async Job</span>
+                    <span class="info-title">失败投递处理说明</span>
+                    <span class="info-tag">Callback Outbox</span>
                 </div>
                 <p class="info-text">
-                    当末尾流程完成回调多次重试均失败后，该任务会进入 Flowable
-                    死信表（DeadLetter）。运维人员可根据业务排查结果选择<strong>【重试投递】</strong>（重新入列执行）或<strong>【终止流程】</strong>（终结相关流程实例并记录终止原因）。
+                    当业务回调自动重试后仍然失败，投递事件会进入 DeadLetter。运维人员可选择<strong>【重试投递】</strong>（重新进入 Outbox
+                    Worker）或<strong>【取消投递】</strong>（永久停止该事件的后续投递）。这些操作不会改变 Flowable 流程实例状态。
                 </p>
             </div>
         </section>
@@ -51,12 +51,14 @@
                     <el-input v-model="filters.processInstanceId" placeholder="例如 proc-inst-1f9c2a01" clearable @keyup.enter="handleSearch" />
                 </div>
                 <div class="filter-field filter-field--select">
-                    <span class="field-label">死信状态 (status)</span>
+                    <span class="field-label">投递状态 (status)</span>
                     <el-select v-model="filters.status" placeholder="全部状态">
                         <el-option label="全部状态" value="" />
                         <el-option label="dead_letter (死信)" value="dead_letter" />
-                        <el-option label="executable (已准备)" value="executable" />
-                        <el-option label="terminated (已终止)" value="terminated" />
+                        <el-option label="cancelled (已取消)" value="cancelled" />
+                        <el-option label="retry_waiting (等待重试)" value="retry_waiting" />
+                        <el-option label="pending (待投递)" value="pending" />
+                        <el-option label="succeeded (已成功)" value="succeeded" />
                     </el-select>
                 </div>
                 <div class="filter-actions">
@@ -77,7 +79,7 @@
                 :data="rows"
                 row-key="deliveryId"
                 class="fd-table"
-                empty-text="未找到符合筛选条件的失败投递死信记录"
+                empty-text="未找到符合筛选条件的失败投递记录"
                 @expand-change="handleExpandChange"
             >
                 <el-table-column type="expand" width="30">
@@ -85,8 +87,8 @@
                         <div class="expand-panel">
                             <!-- 左：执行上下文 -->
                             <div class="expand-context">
-                                <span class="context-eyebrow">FLOWABLE 执行上下文</span>
-                                <h4 class="context-title">流程与任务节点信息</h4>
+                                <span class="context-eyebrow">CALLBACK OUTBOX 执行上下文</span>
+                                <h4 class="context-title">投递事件与流程关联信息</h4>
                                 <div class="context-field">
                                     <span class="context-label">流程实例 (processInstanceId)</span>
                                     <span
@@ -107,10 +109,10 @@
                                 <div class="context-note">
                                     <div class="context-note-title">
                                         <el-icon :size="14"><InfoFilled /></el-icon>
-                                        <span>死信持久化机制说明</span>
+                                        <span>失败投递持久化说明</span>
                                     </div>
-                                    Flowable Async Job 进入死信后，异常上下文记录在 Stacktrace 中。HTTP
-                                    响应码及重试频次未独立持久化在死信主记录表，排查请详见右侧完整 Stacktrace。
+                                    Outbox Event 会持久化投递次数、最后 HTTP 状态和异常信息。人工重试或取消只改变回调投递状态，不操作 Flowable
+                                    ProcessInstance。
                                 </div>
                             </div>
 
@@ -118,7 +120,7 @@
                             <div class="expand-stack">
                                 <div class="expand-stack-header">
                                     <div class="expand-stack-header-left">
-                                        <span class="expand-stack-title">完整异常堆栈 (Exception Stacktrace)</span>
+                                        <span class="expand-stack-title">最后投递异常详情</span>
                                         <span class="expand-stack-api">GET /failed-deliveries/{{ row.deliveryId }}</span>
                                     </div>
                                     <el-button
@@ -135,13 +137,13 @@
                                             <span class="term-dot term-dot--red"></span>
                                             <span class="term-dot term-dot--amber"></span>
                                             <span class="term-dot term-dot--green"></span>
-                                            <span class="terminal-file">stacktrace.log</span>
+                                            <span class="terminal-file">delivery-error.log</span>
                                         </div>
-                                        <span class="terminal-side">Flowable Async Executor</span>
+                                        <span class="terminal-side">Callback Outbox Worker</span>
                                     </div>
                                     <pre class="terminal-body">{{ stackOf(row) }}</pre>
                                 </div>
-                                <p class="expand-stack-tip">提示：堆栈展示 Flowable 捕获的完整 Exception 信息，反映内部回调执行失败原因。</p>
+                                <p class="expand-stack-tip">提示：这里只展示流程中心记录的 HTTP 状态和异常，不解释业务系统失败原因。</p>
                             </div>
                         </div>
                     </template>
@@ -194,8 +196,8 @@
                     </template>
                 </el-table-column>
 
-                <!-- 死信状态 -->
-                <el-table-column label="死信状态" width="146">
+                <!-- 投递状态 -->
+                <el-table-column label="投递状态" width="146">
                     <template #default="{ row }">
                         <span class="status-pill" :class="`status-pill--${row.status}`">
                             <span class="status-dot"></span>
@@ -222,10 +224,10 @@
                                 >重试投递</el-button
                             >
                             <el-button
-                                v-if="row.availableActions?.includes('terminate_process')"
-                                class="action-btn action-btn--terminate"
-                                @click="openTerminateDialog(row)"
-                                >终止流程</el-button
+                                v-if="row.availableActions?.includes('cancel_delivery')"
+                                class="action-btn action-btn--cancel"
+                                @click="openCancelDialog(row)"
+                                >取消投递</el-button
                             >
                             <span v-if="!row.availableActions || row.availableActions.length === 0" class="action-none">无可用操作</span>
                         </div>
@@ -236,7 +238,7 @@
             <!-- 分页 -->
             <div class="table-footer">
                 <span class="table-footer-count">
-                    共 <strong>{{ total }}</strong> 条死信记录 · Source: flowable_async_job
+                    共 <strong>{{ total }}</strong> 条投递记录 · Source: callback_outbox
                 </span>
                 <el-pagination
                     v-model:current-page="pagination.pageIndex"
@@ -260,9 +262,7 @@
                 </div>
                 <div>
                     <h3 class="dialog-title">确认重试投递</h3>
-                    <p class="dialog-desc">
-                        将此 DeadLetter 移回 Executable 作业列，由 Flowable Async Executor 重新尝试回调。不会重复跑已完成的用户任务。
-                    </p>
+                    <p class="dialog-desc">将此 DeadLetter 重置为 Pending，由 Callback Outbox Worker 重新投递，不改变关联流程实例。</p>
                 </div>
             </div>
 
@@ -284,41 +284,32 @@
             </template>
         </el-dialog>
 
-        <!-- ══ 终止流程弹窗 ══ -->
-        <el-dialog v-model="terminateDialog.visible" width="460px" :show-close="true" append-to-body class="fd-dialog" @closed="resetTerminateDialog">
+        <!-- ══ 取消投递弹窗 ══ -->
+        <el-dialog v-model="cancelDialog.visible" width="460px" :show-close="true" append-to-body class="fd-dialog" @closed="resetCancelDialog">
             <div class="dialog-head">
                 <div class="dialog-icon dialog-icon--danger">
                     <el-icon :size="20"><Warning /></el-icon>
                 </div>
                 <div>
-                    <h3 class="dialog-title">确认终止流程实例</h3>
-                    <p class="dialog-desc">直接终止该死信对应的 Flowable 流程实例，生命周期转换为 Terminated。此操作不可撤销。</p>
+                    <h3 class="dialog-title">确认取消后续投递</h3>
+                    <p class="dialog-desc">将该 Outbox Event 标记为 Cancelled，Worker 将不再领取。关联 Flowable 流程不会被终止。</p>
                 </div>
             </div>
 
-            <div v-if="terminateDialog.target" class="dialog-info-box">
-                <div class="dialog-info-id">{{ terminateDialog.target.processInstanceId }}</div>
-                <div class="dialog-info-sub">businessId: {{ terminateDialog.target.businessId ?? 'null' }}</div>
+            <div v-if="cancelDialog.target" class="dialog-info-box">
+                <div class="dialog-info-id">{{ cancelDialog.target.deliveryId }}</div>
+                <div class="dialog-info-sub">businessId: {{ cancelDialog.target.businessId ?? 'null' }}</div>
             </div>
 
             <div class="dialog-field">
-                <span class="dialog-field-label"> 终止原因 <span class="required-star">*</span>（必填） </span>
-                <el-input
-                    v-model="terminateDialog.reason"
-                    type="textarea"
-                    :rows="3"
-                    resize="none"
-                    :class="{ 'is-error': terminateDialog.error }"
-                    placeholder="例如：业务确认数据异常无需重新投递，关单并手动终止"
-                    @input="terminateDialog.error = !terminateDialog.reason.trim()"
-                />
-                <span v-if="terminateDialog.error" class="dialog-field-error"> 必须填写终止原因方可执行终止操作 </span>
+                <span class="dialog-field-label">取消原因（可选 · 记入审计日志）</span>
+                <el-input v-model="cancelDialog.reason" type="textarea" :rows="3" resize="none" placeholder="例如：接收方确认不再接收该回调" />
             </div>
 
             <template #footer>
                 <div class="dialog-footer">
-                    <el-button class="fd-btn-plain" @click="terminateDialog.visible = false">取消</el-button>
-                    <el-button class="fd-btn-danger" :loading="terminateDialog.submitting" @click="confirmTerminate">确认终止流程</el-button>
+                    <el-button class="fd-btn-plain" @click="cancelDialog.visible = false">返回</el-button>
+                    <el-button class="fd-btn-danger" :loading="cancelDialog.submitting" @click="confirmCancel">确认取消投递</el-button>
                 </div>
             </template>
         </el-dialog>
@@ -329,16 +320,21 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Warning, Search, ArrowDown, RefreshRight, InfoFilled } from '@element-plus/icons-vue'
-import { getFailedDeliveries, getFailedDeliveryDetail, retryFailedDelivery, terminateFailedDelivery } from '/@/api/workflow/failedDeliveryApi'
+import { getFailedDeliveries, getFailedDeliveryDetail, retryFailedDelivery, cancelFailedDelivery } from '/@/api/workflow/failedDeliveryApi'
 
 // ── 状态映射（展示层固定映射，动作按钮只认 availableActions） ──
 const statusMap = {
     dead_letter: { label: '死信 DeadLetter' },
-    executable: { label: '已准备重试' },
-    terminated: { label: '已终止' },
+    pending: { label: '待投递 Pending' },
+    processing: { label: '投递中 Processing' },
+    retry_waiting: { label: '等待重试' },
+    succeeded: { label: '已成功' },
+    cancelled: { label: '已取消' },
 }
 const processStateMap = {
     running: { label: '运行中' },
+    completed: { label: '已完成' },
+    rejected: { label: '已驳回' },
     not_active: { label: '非活动' },
     terminated: { label: '已终止' },
 }
@@ -347,12 +343,12 @@ const processStateMap = {
 const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
-const filters = reactive({ businessId: '', processInstanceId: '', status: '' })
+const filters = reactive({ businessId: '', processInstanceId: '', status: 'dead_letter' })
 const pagination = reactive({ pageIndex: 1, pageSize: 20 })
 
 const tableRef = ref(null)
 const expandedKeys = ref([])
-// 展开行详情堆栈缓存：deliveryId -> 完整 stacktrace
+// 展开行详情缓存：deliveryId -> 最后投递异常
 const stackMap = reactive({})
 const stackLoadingMap = reactive({})
 
@@ -406,7 +402,7 @@ const handleSearch = () => {
 const handleReset = () => {
     filters.businessId = ''
     filters.processInstanceId = ''
-    filters.status = ''
+    filters.status = 'dead_letter'
     pagination.pageIndex = 1
     loadList()
 }
@@ -426,11 +422,11 @@ async function handleExpandChange(row, expandedRows) {
     expandedKeys.value = (expandedRows || []).map((r) => r.deliveryId)
     const id = row.deliveryId
     if (isExpanded(row) && stackMap[id] === undefined) {
-        // 列表返回摘要，展开时拉取详情拿完整 exception stacktrace
+        // 列表返回摘要，展开时拉取完整的最后投递异常
         stackLoadingMap[id] = true
         try {
             const detail = await getFailedDeliveryDetail(id)
-            stackMap[id] = detail?.lastError || row.lastError || '（无异常堆栈信息）'
+            stackMap[id] = detail?.lastError || row.lastError || '（无投递异常信息）'
         } catch {
             stackMap[id] = row.lastError || '（详情加载失败，展示列表摘要）'
         } finally {
@@ -478,7 +474,7 @@ async function confirmRetry() {
     try {
         const result = await retryFailedDelivery(retryDialog.target.deliveryId, retryDialog.reason || undefined)
         ElMessage.success(
-            `已提交重试投递 · ${result?.deliveryId ?? retryDialog.target.deliveryId}（状态转换为 ${result?.status ?? 'executable'}，等待 Async Executor 执行）`
+            `已提交重试投递 · ${result?.deliveryId ?? retryDialog.target.deliveryId}（状态转换为 ${result?.status ?? 'pending'}，等待 Outbox Worker 执行）`
         )
         retryDialog.visible = false
         loadList()
@@ -489,43 +485,36 @@ async function confirmRetry() {
     }
 }
 
-// ── 终止流程 ──
-const terminateDialog = reactive({
+// ── 取消投递 ──
+const cancelDialog = reactive({
     visible: false,
     target: null,
     reason: '',
-    error: false,
     submitting: false,
 })
 
-function openTerminateDialog(row) {
-    terminateDialog.target = row
-    terminateDialog.reason = ''
-    terminateDialog.error = false
-    terminateDialog.visible = true
+function openCancelDialog(row) {
+    cancelDialog.target = row
+    cancelDialog.reason = ''
+    cancelDialog.visible = true
 }
 
-function resetTerminateDialog() {
-    terminateDialog.reason = ''
-    terminateDialog.error = false
+function resetCancelDialog() {
+    cancelDialog.reason = ''
 }
 
-async function confirmTerminate() {
-    if (!terminateDialog.target) return
-    if (!terminateDialog.reason.trim()) {
-        terminateDialog.error = true
-        return
-    }
-    terminateDialog.submitting = true
+async function confirmCancel() {
+    if (!cancelDialog.target) return
+    cancelDialog.submitting = true
     try {
-        const result = await terminateFailedDelivery(terminateDialog.target.deliveryId, terminateDialog.reason.trim())
-        ElMessage.success(`流程已终止 · ${result?.deliveryId ?? terminateDialog.target.deliveryId}`)
-        terminateDialog.visible = false
+        const result = await cancelFailedDelivery(cancelDialog.target.deliveryId, cancelDialog.reason.trim() || undefined)
+        ElMessage.success(`投递已取消 · ${result?.deliveryId ?? cancelDialog.target.deliveryId}`)
+        cancelDialog.visible = false
         loadList()
     } catch {
         // processAxios 已统一提示
     } finally {
-        terminateDialog.submitting = false
+        cancelDialog.submitting = false
     }
 }
 
@@ -982,7 +971,7 @@ onMounted(() => {
     color: var(--wf-ink);
 }
 
-/* ── 死信状态 pill ── */
+/* ── 投递状态 pill ── */
 .status-pill {
     display: inline-flex;
     align-items: center;
@@ -1008,13 +997,16 @@ onMounted(() => {
     border: 1px solid rgba(224, 65, 58, 0.22);
 }
 
-.status-pill--executable {
+.status-pill--pending,
+.status-pill--retry_waiting,
+.status-pill--processing {
     color: #b56900;
     background: rgba(217, 138, 0, 0.1);
     border: 1px solid rgba(217, 138, 0, 0.25);
 }
 
-.status-pill--terminated {
+.status-pill--cancelled,
+.status-pill--succeeded {
     color: #525f7f;
     background: #f1f3f9;
     border: 1px solid rgba(100, 116, 139, 0.22);
@@ -1058,14 +1050,14 @@ onMounted(() => {
     color: #fff;
 }
 
-.action-btn--terminate {
+.action-btn--cancel {
     background: #fef2f2;
     border: 1px solid #fecaca;
     color: #dc2626;
 }
 
-.action-btn--terminate:hover,
-.action-btn--terminate:focus {
+.action-btn--cancel:hover,
+.action-btn--cancel:focus {
     background: #dc2626;
     border-color: #dc2626;
     color: #fff;

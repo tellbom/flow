@@ -1,50 +1,49 @@
 /**
  * failedDeliveryApi.ts
- * 失败投递（Flowable DeadLetter）管理接口封装
+ * 失败投递（Callback Outbox）管理接口封装
  *
- * 契约依据：流程中心 README §9.3 Failed Delivery / Flowable DeadLetter 管理 API
+ * 契约依据：V4 Failed Delivery / Callback Outbox 管理 API
  *   GET    /api/admin/failed-deliveries                    分页查询
  *   GET    /api/admin/failed-deliveries/{deliveryId}       详情（lastError 为完整堆栈）
  *   POST   /api/admin/failed-deliveries/{deliveryId}/retry           重试投递
- *   POST   /api/admin/failed-deliveries/{deliveryId}/terminate-process 终止流程
+ *   POST   /api/admin/failed-deliveries/{deliveryId}/cancel          取消后续投递
  *
- * 约束（§9.3.7）：
- *   - availableActions 由后端计算，前端禁止根据 source / status 自行推导动作
- *   - V3 仅支持 status=dead_letter / source=flowable_async_job / deliveryType=process_completed
+ * 约束：availableActions 由 V4 Outbox 当前状态决定，前端不自行推导动作。
  */
 
 import { createProcessRequest } from './processAxios'
 
 // ══════════════════════════════════════════════════════════════
-//  DTO（对齐 §9.3.7 字段语义）
+//  DTO
 // ══════════════════════════════════════════════════════════════
 
-export type DeliverySource = 'flowable_async_job'
-export type DeliveryType = 'process_completed'
-export type DeliveryStatus = 'dead_letter' | 'executable' | 'terminated'
-export type DeliveryProcessState = 'running' | 'not_active' | 'terminated'
-export type DeliveryAction = 'retry_delivery' | 'terminate_process'
+export type DeliverySource = 'callback_outbox'
+export type DeliveryType = string
+export type DeliveryStatus = 'pending' | 'processing' | 'retry_waiting' | 'succeeded' | 'dead_letter' | 'cancelled'
+export type DeliveryProcessState = 'running' | 'completed' | 'rejected' | 'terminated' | 'not_active'
+export type DeliveryAction = 'retry_delivery' | 'cancel_delivery'
 
 export interface FailedDeliveryDto {
     deliveryId: string
     source: DeliverySource
     sourceId: string
     deliveryType: DeliveryType
-    /** ES 元数据补全，元数据缺失时为 null */
-    businessId: string | null
+    businessId: string
+    businessTitle?: string | null
     processInstanceId: string
     processState: DeliveryProcessState
     activityId: string
-    /** 启动流程时保存的业务回调 URL */
-    target: string
+    target?: string | null
+    targetSystem?: string | null
     status: DeliveryStatus
-    /** Flowable DeadLetter 无法还原，返回 null */
-    attemptCount: number | null
+    attemptCount: number
+    nextAttemptAt?: string | null
     lastHttpStatus: number | null
-    /** 列表为摘要，详情为完整 exception stacktrace */
-    lastError: string
+    /** 列表为摘要，详情为完整的最后投递异常 */
+    lastError: string | null
     createdAt: string
-    lastFailedAt: string | null
+    updatedAt: string
+    completedAt?: string | null
     /** 后端计算，前端只按此渲染按钮 */
     availableActions: DeliveryAction[]
 }
@@ -106,11 +105,11 @@ export function retryFailedDelivery(deliveryId: string, reason?: string) {
     })
 }
 
-/** POST /api/admin/failed-deliveries/{deliveryId}/terminate-process — 终止流程（reason 必填） */
-export function terminateFailedDelivery(deliveryId: string, reason: string) {
+/** POST /api/admin/failed-deliveries/{deliveryId}/cancel — 永久取消后续投递 */
+export function cancelFailedDelivery(deliveryId: string, reason?: string) {
     return createProcessRequest<DeliveryActionResultDto>({
-        url: `/api/admin/failed-deliveries/${encodeURIComponent(deliveryId)}/terminate-process`,
+        url: `/api/admin/failed-deliveries/${encodeURIComponent(deliveryId)}/cancel`,
         method: 'POST',
-        data: { reason },
+        data: { reason: reason || undefined },
     })
 }

@@ -729,7 +729,7 @@ export function reassignTask(data: ReassignTaskRequest) {
 /** GET /api/processes/{businessId}/progress */
 export function getProcessProgress(businessId: string) {
   return createProcessRequest<ProcessProgressDto>({
-    url:    `/api/processes/${businessId}/progress`,
+    url:    `/api/processes/${encodeURIComponent(businessId)}/progress`,
     method: 'GET',
   })
 }
@@ -737,7 +737,7 @@ export function getProcessProgress(businessId: string) {
 /** GET /api/processes/{businessId}/flow-render */
 export function getFlowRender(businessId: string) {
   return createProcessRequest<FlowRenderDto>({
-    url:    `/api/processes/${businessId}/flow-render`,
+    url:    `/api/processes/${encodeURIComponent(businessId)}/flow-render`,
     method: 'GET',
   })
 }
@@ -748,7 +748,7 @@ export function getFlowRender(businessId: string) {
  */
 export function getAuditHistory(businessId: string) {
   return createProcessRequest<AuditRecordDto[]>({
-    url:    `/api/processes/${businessId}/audit-history`,
+    url:    `/api/processes/${encodeURIComponent(businessId)}/audit-history`,
     method: 'GET',
   })
 }
@@ -756,7 +756,7 @@ export function getAuditHistory(businessId: string) {
 /** GET /api/processes/{businessId}/status */
 export function getProcessStatus(businessId: string) {
   return createProcessRequest<ProcessStatusDto>({
-    url:    `/api/processes/${businessId}/status`,
+    url:    `/api/processes/${encodeURIComponent(businessId)}/status`,
     method: 'GET',
   })
 }

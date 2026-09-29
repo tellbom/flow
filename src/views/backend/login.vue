@@ -90,6 +90,7 @@ import { adminBaseRoutePath } from '/@/router/static/adminBase'
 import { useAdminInfo } from '/@/stores/adminInfo'
 import { initRbacBridge } from '/@/api/backend/rbac/bridge'
 import { loginWithKeycloak, logoutWithKeycloak } from '/@/utils/keycloak'
+import { readWorkflowLink, saveWorkflowLink, takeWorkflowLink, WorkflowLinkError } from '/@/workflow-shared/workflowDeepLink.js'
 
 type State = 'loading' | 'success' | 'error'
 
@@ -100,6 +101,7 @@ const adminInfo  = useAdminInfo()
 
 onMounted(async () => {
     try {
+        saveWorkflowLink(window.sessionStorage, readWorkflowLink(router.currentRoute.value.query))
         loadingText.value = '正在连接认证服务器…'
         const authenticated = await loginWithKeycloak()
         if (!authenticated) return
@@ -117,10 +119,18 @@ onMounted(async () => {
         state.value = 'success'
         // 短暂展示成功状态后跳转，避免闪烁
         setTimeout(() => {
-            router.replace({ path: adminBaseRoutePath + "/" + bridge.routePath })
+            const link = takeWorkflowLink(window.sessionStorage)
+            router.replace(link
+                ? { path: adminBaseRoutePath + '/open', query: link }
+                : { path: adminBaseRoutePath + "/" + bridge.routePath })
         }, 600)
 
     } catch (error) {
+        if (error instanceof WorkflowLinkError) {
+            state.value = 'error'
+            errorText.value = error.message
+            return
+        }
         console.error('[login] Keycloak login failed:', error)
         state.value     = 'error'
         errorText.value = '统一认证连接失败，请检查网络后重试'

@@ -114,8 +114,9 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted, watch } from 'vue'
+import { ref, computed, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { Bell, Edit } from '@element-plus/icons-vue'
 import { useAdminInfo } from '/@/stores/adminInfo'
 import Commonsearch from '/@/components/claudetable/Commonsearch.vue'
@@ -123,6 +124,7 @@ import Commontable  from '/@/components/claudetable/Commontable.vue'
 import TaskApproveDrawer from '/@/components/todo/TaskApproveDrawer.vue'
 import { getPendingTasks, getFlowRender } from '/@/api/workflow/processApi'
 import { businessTypeMap, priorityMap } from '/@/components/todo/workflowConstants'
+import { createWorkflowLinkOpener, WorkflowLinkError } from '/@/workflow-shared/workflowDeepLink.js'
 
 const adminInfo = useAdminInfo()
 const route = useRoute()
@@ -143,7 +145,7 @@ const normalizeQueryValues = (value) => {
 function syncSearchFromRoute() {
   const keyword = normalizeQueryValue(route.query.keyword)
   const taskId = normalizeQueryValue(route.query.taskId)
-  const businessId = normalizeQueryValue(route.query.businessId)
+  const businessId = normalizeQueryValue(route.query.businessId) || normalizeQueryValue(route.query.bussineId)
   const businessType = normalizeQueryValues(route.query.businessType)
 
   searchParams.value = {
@@ -258,8 +260,10 @@ const drawerVisible   = ref(false)
 const currentTask     = ref(null)
 const currentFlowData = ref(null)
 const flowDataLoading = ref(false)
+let drawerRequestVersion = 0
 
 const openApproveDrawer = async (row) => {
+  const requestVersion = ++drawerRequestVersion
   currentFlowData.value = null
   currentTask.value = {
     taskId:        row.taskId,
@@ -299,11 +303,12 @@ const openApproveDrawer = async (row) => {
 
   flowDataLoading.value = true
   try {
-    currentFlowData.value = await getFlowRender(row.businessId)
+    const flow = await getFlowRender(row.businessId)
+    if (requestVersion === drawerRequestVersion) currentFlowData.value = flow
   } catch {
     // 流程图加载失败不影响审批操作
   } finally {
-    flowDataLoading.value = false
+    if (requestVersion === drawerRequestVersion) flowDataLoading.value = false
   }
 }
 
@@ -313,9 +318,25 @@ const handleTaskDone = async () => {
 }
 
 // ── 初始化 ────────────────────────────────────
+const linkOpener = createWorkflowLinkOpener({
+  getPendingTasks,
+  getEmployeeId: () => adminInfo.userid,
+  openTodo: openApproveDrawer,
+  onError: error => {
+    if (error instanceof WorkflowLinkError) ElMessage.warning(error.message)
+  },
+})
+
+const openRouteTask = () => {
+  drawerRequestVersion++
+  drawerVisible.value = false
+  return linkOpener.open(route.query, 'todo')
+}
+
 onMounted(() => {
   syncSearchFromRoute()
   loadTodoList()
+  openRouteTask()
 })
 
 watch(
@@ -324,8 +345,13 @@ watch(
     syncSearchFromRoute()
     pagination.pageIndex = 1
     loadTodoList()
+    openRouteTask()
   }
 )
+onBeforeUnmount(() => {
+  linkOpener.cancel()
+  drawerRequestVersion++
+})
 </script>
 
 <style scoped>

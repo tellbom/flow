@@ -19,6 +19,8 @@ import { useMemberCenter } from '/@/stores/memberCenter'
 import { useNavTabs } from '/@/stores/navTabs'
 import { isAdminApp } from '/@/utils/common'
 import { getFirstRoute, routePush } from '/@/utils/router'
+import { ElMessage } from 'element-plus'
+import { getWorkflowRouteQuery, readWorkflowLink, findWorkflowMenuTarget } from '/@/workflow-shared/workflowDeepLink.js'
 let timer: number
 
 const navTabs = useNavTabs()
@@ -32,10 +34,21 @@ const refresh = () => {
     router.go(0)
 }
 
-if (isAdminApp() && navTabs.state.tabsViewRoutes) {
-    let firstRoute = getFirstRoute(navTabs.state.tabsViewRoutes)
-    if (firstRoute) routePush(firstRoute.path)
-} else if (memberCenter.state.viewRoutes) {
+if (isAdminApp() && navTabs.state.tabsViewRoutes.length) {
+    try {
+        const link = readWorkflowLink(getWorkflowRouteQuery(router.currentRoute.value))
+        if (link) {
+            const target = findWorkflowMenuTarget(navTabs.state.tabsViewRoutes, link)
+            if (target) router.replace(target)
+            else ElMessage.warning('您没有对应待办或申请页面的访问权限。')
+        } else {
+            let firstRoute = getFirstRoute(navTabs.state.tabsViewRoutes)
+            if (firstRoute) routePush(firstRoute.path)
+        }
+    } catch (error) {
+        ElMessage.warning((error as Error).message)
+    }
+} else if (!isAdminApp() && memberCenter.state.viewRoutes) {
     let firstRoute = getFirstRoute(memberCenter.state.viewRoutes)
     if (firstRoute) routePush(firstRoute.path)
 }

@@ -8,6 +8,8 @@ import { useRoute } from 'vue-router'
 import router from '/@/router'
 import { useAdminInfo } from '/@/stores/adminInfo'
 import { getExternalAuthTokenFromQuery } from '/@/utils/externalAuthToken'
+import { readWorkflowLink, saveWorkflowLink } from '/@/workflow-shared/workflowDeepLink.js'
+import { ElMessage } from 'element-plus'
 
 const route = useRoute()
 const adminInfo = useAdminInfo()
@@ -17,6 +19,12 @@ onMounted(() => {
 
     if (token) {
         adminInfo.setToken(token, 'auth')
+    }
+
+    try {
+        saveWorkflowLink(window.sessionStorage, readWorkflowLink(route.query))
+    } catch (error) {
+        ElMessage.warning((error as Error).message)
     }
 
     router.replace({ name: 'adminLogin' })

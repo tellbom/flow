@@ -17,6 +17,8 @@ import { mergeMessage } from '/@/lang/index'
 import { useConfig } from '/@/stores/config'
 import { isAdminApp } from '/@/utils/common'
 import { uniq } from 'lodash-es'
+import { useNavTabs } from '/@/stores/navTabs'
+import { readWorkflowLink, findWorkflowMenuTarget } from '/@/workflow-shared/workflowDeepLink.js'
 
 const router = createRouter({
     history: createWebHistory(),
@@ -29,6 +31,20 @@ router.beforeEach((to, from, next) => {
     if (!window.existLoading) {
         loading.show()
         window.existLoading = true
+    }
+
+    // Resolve links only through menus granted to the signed-in user.
+    if (to.path === adminBaseRoutePath || to.path.startsWith(adminBaseRoutePath + '/')) {
+        try {
+            const link = readWorkflowLink(to.query)
+            const target = link && findWorkflowMenuTarget(useNavTabs().state.tabsViewRoutes, link)
+            if (target && target.path !== to.path) {
+                next({ ...target, replace: true })
+                return
+            }
+        } catch {
+            // The workflow entry/page reports malformed links after initialization.
+        }
     }
 
     // 按需动态加载页面的语言包-start
