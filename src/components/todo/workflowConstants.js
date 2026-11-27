@@ -17,3 +17,8 @@ export const priorityMap = {
   1: { type: '', label: '普通' },
   0: { type: 'info', label: '低优先' },
 }
+
+export function resolveBusinessTypeLabel(businessType, fallbackName) {
+  if (!businessType) return fallbackName || '未分类'
+  return businessTypeMap[businessType]?.label || fallbackName || businessType
+}

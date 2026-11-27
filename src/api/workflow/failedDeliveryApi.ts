@@ -35,6 +35,8 @@ export interface FailedDeliveryDto {
     activityId: string
     target?: string | null
     targetSystem?: string | null
+    payloadJson?: string | null
+    requestHeaders?: Record<string, string> | null
     status: DeliveryStatus
     attemptCount: number
     nextAttemptAt?: string | null

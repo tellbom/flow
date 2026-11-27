@@ -18,7 +18,11 @@
               <span v-if="appInfo?.department" class="avd-sep">·</span>
               <span v-if="appInfo?.department">{{ appInfo?.department }}</span>
               <span class="avd-sep">·</span>
-              <span>{{ appInfo?.createdTime }}</span>
+              <span>{{ formatDate(appInfo?.createdTime) }}</span>
+            </div>
+            <div v-if="appInfo?.processInstanceId" class="avd-meta">
+              <span>实例：{{ appInfo.processInstanceId }}</span>
+              <span v-if="appInfo.approvalRound"> · 第 {{ appInfo.approvalRound }} 轮</span>
             </div>
           </div>
         </div>
@@ -72,7 +76,7 @@
               <div class="tab-label">
                 <span class="tab-dot" :class="node.completedAt ? 'dot-done' : 'dot-pending'" />
                 <span>{{ node.nodeName }}</span>
-                <span v-if="node.operator" class="tab-operator">{{ node.operator }}</span>
+                <span v-if="node.operator || node.operatorName" class="tab-operator">{{ formatWorkflowUser(node.operator, node.operatorName) }}</span>
               </div>
             </template>
 
@@ -93,7 +97,7 @@
                 <div class="snap-info-bar">
                   <div class="sib-item">
                     <el-icon><User /></el-icon>
-                    <span>{{ node.operator }}</span>
+                    <span>{{ formatWorkflowUser(node.operator, node.operatorName) || "—" }}</span>
                   </div>
                   <div class="sib-sep" />
                   <div class="sib-item">
@@ -124,7 +128,7 @@
                     class="slot-snapshot-row"
                   >
                     <span class="slot-label">{{ s.label || s.slotKey }}</span>
-                    <span class="slot-users">{{ s.users.join('、') }}</span>
+                    <span class="slot-users">{{ s.users.map(id => formatWorkflowUser(id, s.userNames?.[id])).join('、') }}</span>
                   </div>
                 </div>
 
@@ -160,13 +164,14 @@
 
                   <iframe
                     v-if="buildReadonlyUrl(node)"
+                    ref="nodeIframes"
                     :key="`${node.nodeKey}-${iframeRetryMap[node.nodeKey] ?? 0}`"
                     :src="buildReadonlyUrl(node)"
                     class="node-iframe"
                     :class="{ 'iframe-hidden': iframeLoadingMap[node.nodeKey] }"
                     frameborder="0"
                     allowfullscreen
-                    @load="onIframeLoad(node.nodeKey)"
+                    @load="onIframeLoad(node.nodeKey, $event)"
                     @error="onIframeError(node.nodeKey)"
                   />
 
@@ -210,9 +215,13 @@ import { getAuditHistory } from '/@/api/workflow/processApi'
 import {
   statusTagType, statusLabel,
   outcomeTagType, outcomeLabel,
-  formatDate,
+  formatDate, formatWorkflowUser,
 } from '/@/workflow-shared/workflowUtils.js'
 import { buildAuditHistoryMap } from '/@/workflow-shared/approvalHistory.js'
+import { createEmbedTokenReader, onEmbedTokenRequest, pushEmbedToken } from '/@/utils/embedTokenProvider'
+
+const readEmbedToken = createEmbedTokenReader()
+const nodeIframes = ref([])
 
 // ── Props ──────────────────────────────────────────────────────
 const props = defineProps({
@@ -253,23 +262,25 @@ const drawerVisible = computed({
 
 // ══════════════════════════════════════════════════════════════
 //  审批历史补全
-//  progress 接口的 auditHistory 已包含 pageCode / slotSelections，
-//  但 nodeName 仅为 taskDefinitionKey。
 //  audit-history 接口返回的也是同一结构，
 //  此处懒加载用于补全 nodes 中父组件未映射的字段。
 // ══════════════════════════════════════════════════════════════
 
 const auditHistoryMap = ref({})   // taskId → AuditRecordDto
 const auditLoading    = ref(false)
+let auditVersion = 0
 
 async function loadAuditHistory(businessId) {
   if (!businessId) return
+  const version = ++auditVersion
+  const instanceId = props.appInfo?.processInstanceId
   auditLoading.value = true
   try {
-    const items = await getAuditHistory(businessId)
+    const items = await getAuditHistory(businessId, instanceId)
+    if (version !== auditVersion) return
     auditHistoryMap.value = buildAuditHistoryMap(items)
   } catch { /* 失败不影响基础展示 */ } finally {
-    auditLoading.value = false
+    if (version === auditVersion) auditLoading.value = false
   }
 }
 
@@ -279,10 +290,13 @@ async function loadAuditHistory(businessId) {
 
 const resolvedNodes = computed(() => {
   return (props.nodes ?? []).map(node => {
-    const hist = auditHistoryMap.value[node.nodeKey]
+    const audit = auditHistoryMap.value[node.taskId ?? node.nodeKey]
+    const hist = node.completedAt && (!node.action || node.action === audit?.action) ? audit : null
 
     return {
       ...node,
+      nodeName: hist?.nodeName || node.nodeName,
+      operatorName: node.operatorName ?? hist?.operatorName,
       // pageCode 优先用父组件传入，audit-history 补全
       pageCode:      node.pageCode      ?? hist?.pageCode      ?? null,
       // slotSelections 同上
@@ -309,6 +323,7 @@ const resolvedNodes = computed(() => {
 //    pageCode 不是 URL          → 返回 null（不渲染 iframe）
 // ══════════════════════════════════════════════════════════════
 
+
 function buildReadonlyUrl(node) {
   const pageCode = node.pageCode
   if (!pageCode?.startsWith('http')) return null
@@ -317,6 +332,9 @@ function buildReadonlyUrl(node) {
     const url = new URL(pageCode)
     // 基础上下文参数
     url.searchParams.set('businessId',        props.appInfo?.businessId ?? '')
+    if (props.appInfo?.processInstanceId) url.searchParams.set('processInstanceId', props.appInfo.processInstanceId)
+    const taskId = node.taskId ?? node.nodeKey
+    if (taskId) url.searchParams.set('taskId', taskId)
     url.searchParams.set('taskDefinitionKey', node.nodeId)
     url.searchParams.set('mode',              'readonly')
     // 可选补充：操作轮次、操作人，业务系统可用于定位历史快照
@@ -420,9 +438,10 @@ watch(activeTab, (nodeKey) => {
   }
 })
 
-function onIframeLoad(nodeKey) {
+function onIframeLoad(nodeKey, event) {
   iframeLoadingMap.value = { ...iframeLoadingMap.value, [nodeKey]: false }
   iframeErrorMap.value   = { ...iframeErrorMap.value,   [nodeKey]: false }
+  void pushEmbedToken(event?.target, readEmbedToken)
 }
 
 function onIframeError(nodeKey) {
@@ -452,13 +471,19 @@ watch(
 )
 
 // ══════════════════════════════════════════════════════════════
-//  监听抽屉打开：加载 auditHistory
+//  监听抽屉打开：仅在缺少字段时兜底加载 auditHistory
 // ══════════════════════════════════════════════════════════════
 
+let lastAuditLoadedKey = ''
+
 watch(
-  () => [props.modelValue, props.appInfo?.businessId],
-  ([visible, businessId]) => {
-    if (visible && businessId) {
+  () => [props.modelValue, props.appInfo?.businessId, props.appInfo?.processInstanceId, props.nodesLoading, props.nodes.length],
+  ([visible, businessId, instanceId, loading, nodeCount]) => {
+    if (!visible || !businessId || loading) return
+    const key = `${businessId}::${instanceId || ''}`
+    const needsSupplement = nodeCount === 0 || props.nodes.some(n => n.completedAt && n.pageCode === undefined)
+    if (needsSupplement && lastAuditLoadedKey !== key) {
+      lastAuditLoadedKey = key
       auditHistoryMap.value = {}
       loadAuditHistory(businessId)
     }
@@ -472,6 +497,9 @@ watch(
 
 watch(() => props.modelValue, (visible) => {
   if (!visible) {
+    auditVersion++
+    lastAuditLoadedKey    = ''
+    auditLoading.value    = false
     activeTab.value       = ''
     auditHistoryMap.value = {}
     iframeLoadingMap.value = {}
@@ -484,13 +512,16 @@ watch(() => props.modelValue, (visible) => {
   }
 })
 
+let stopEmbedAuth
 onMounted(() => {
+  stopEmbedAuth = onEmbedTokenRequest(() => (nodeIframes.value || []).filter(Boolean), readEmbedToken)
   document.addEventListener('fullscreenchange', syncIframeFullscreenState)
   document.addEventListener('webkitfullscreenchange', syncIframeFullscreenState)
   document.addEventListener('MSFullscreenChange', syncIframeFullscreenState)
 })
 
 onBeforeUnmount(() => {
+  stopEmbedAuth?.()
   document.removeEventListener('fullscreenchange', syncIframeFullscreenState)
   document.removeEventListener('webkitfullscreenchange', syncIframeFullscreenState)
   document.removeEventListener('MSFullscreenChange', syncIframeFullscreenState)

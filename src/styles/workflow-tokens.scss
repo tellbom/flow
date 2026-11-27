@@ -143,6 +143,19 @@
   --el-tabs-header-height: 40px;
 }
 
+// 按钮交互色与浅色背景分开，避免 hover 时浅底白字或链接文字消失。
+.el-button--primary {
+  --el-button-hover-bg-color: var(--wf-primary-hover);
+  --el-button-hover-border-color: var(--wf-primary-hover);
+  --el-button-hover-link-text-color: var(--wf-primary-hover);
+}
+
+.el-button--danger {
+  --el-button-hover-bg-color: var(--wf-danger-text);
+  --el-button-hover-border-color: var(--wf-danger-text);
+  --el-button-hover-link-text-color: var(--wf-danger-text);
+}
+
 $wf-primary: #0066cc;
 $wf-primary-hover: #0071e3;
 $wf-primary-light: #e8f0fb;

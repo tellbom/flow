@@ -20,6 +20,7 @@ const queryText = (value) => {
 export function readWorkflowLink(query = {}, defaultType = '') {
     const businessId = queryText(query.businessId) || queryText(query.bussineId)
     const taskId = queryText(query.taskId)
+    const processInstanceId = queryText(query.processInstanceId)
     const type = queryText(query.type) || defaultType
     // On generic routes, a business filter alone is not an entry request.
     if (!type) return null
@@ -27,7 +28,12 @@ export function readWorkflowLink(query = {}, defaultType = '') {
     if (!businessId && !taskId && !queryText(query.type)) return null
     if (!Object.hasOwn(workflowComponents, type)) throw new WorkflowLinkError('链接 type 必须为 todo 或 application。')
     if (!businessId && (type === 'application' || !taskId)) throw new WorkflowLinkError('链接缺少 businessId。')
-    return { type, ...(businessId ? { businessId } : {}), ...(type === 'todo' && taskId ? { taskId } : {}) }
+    return {
+        type,
+        ...(businessId ? { businessId } : {}),
+        ...(type === 'todo' && taskId ? { taskId } : {}),
+        ...(type === 'application' && processInstanceId ? { processInstanceId } : {}),
+    }
 }
 
 export function getWorkflowRouteQuery(route) {
@@ -72,7 +78,9 @@ export function takeWorkflowLink(storage) {
 export function createWorkflowLinkOpener({ getPendingTasks, getProcessProgress, getEmployeeId, openTodo, openApplication, onError }) {
     let version = 0
     return {
-        cancel() { version++ },
+        cancel() {
+            version++
+        },
         async open(query, defaultType) {
             const requestVersion = ++version
             try {
@@ -89,18 +97,23 @@ export function createWorkflowLinkOpener({ getPendingTasks, getProcessProgress, 
                         pageSize: 2,
                     })
                     if (requestVersion !== version) return
-                    const matches = (result.items || []).filter(task =>
-                        (!link.businessId || task.businessId === link.businessId) && (!link.taskId || task.taskId === link.taskId)
+                    const matches = (result.items || []).filter(
+                        (task) => (!link.businessId || task.businessId === link.businessId) && (!link.taskId || task.taskId === link.taskId)
                     )
                     if (!matches.length) throw new WorkflowLinkError('未找到当前用户的对应待办，任务可能已处理或不属于您。')
-                    if (matches.length !== 1 || result.total > 1) {
+                    // 已指定 taskId 时上面已精确到单条，total 不参与判断（旧后端 total 未按 taskId 过滤）
+                    if (matches.length !== 1 || (!link.taskId && result.total > 1)) {
                         throw new WorkflowLinkError('该业务存在多个待办，请在链接中指定 taskId。')
                     }
                     await openTodo(matches[0])
                 } else {
-                    const progress = await getProcessProgress(link.businessId)
+                    const progress = link.processInstanceId
+                        ? await getProcessProgress(link.businessId, link.processInstanceId)
+                        : await getProcessProgress(link.businessId)
                     if (requestVersion !== version) return
                     if (!progress || progress.businessId !== link.businessId) throw new WorkflowLinkError('未找到对应申请记录。')
+                    if (link.processInstanceId && progress.processInstanceId !== link.processInstanceId)
+                        throw new WorkflowLinkError('返回的审批轮次与所选申请不一致，请刷新后重试。')
                     await openApplication(progress)
                 }
             } catch (error) {

@@ -28,6 +28,7 @@
     <el-table
       ref="tableRef"
       :data="tableData"
+      :row-key="rowKey"
       style="width: 100%"
       :header-cell-style="headerCellStyle"
       @selection-change="handleSelectionChange"
@@ -123,7 +124,13 @@
 
     <!-- 分页 -->
     <div class="pagination-container">
+      <div v-if="!totalIsExact" class="scan-pagination">
+        <span>本页匹配 {{ tableData.length }} 条 · 第 {{ currentPage }} 页</span>
+        <el-button :disabled="currentPage <= 1" @click="handleCurrentChange(currentPage - 1)">上一页</el-button>
+        <el-button :disabled="!hasMore" @click="handleCurrentChange(currentPage + 1)">下一页</el-button>
+      </div>
       <el-pagination
+        v-else
         v-model:current-page="currentPage"
         v-model:page-size="pageSize"
         :page-sizes="[10, 20, 50, 100]"
@@ -169,6 +176,8 @@ import { Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 
 const props = defineProps({
+  totalIsExact: { type: Boolean, default: true },
+  hasMore: { type: Boolean, default: false },
   tableData: {
     type: Array,
     default: () => []

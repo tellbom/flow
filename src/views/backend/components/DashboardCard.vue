@@ -143,7 +143,7 @@
           <span>流程状态分布</span>
           <span class="pd-api-trace"><span class="dot"></span>GET /api/processes?status=*</span>
         </div>
-        <span class="pd-link">查看全部 →</span>
+        <el-button class="pd-link" link type="primary" @click="$emit('view-all')">查看全部 →</el-button>
       </div>
 
       <div v-if="countsLoading" class="pd-state-box" style="padding:48px 0">
@@ -308,6 +308,7 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
+  (e: 'view-all'): void
   (e: 'handle-task',    task: PendingTaskDto): void
   (e: 'retry-pending'): void
   (e: 'retry-counts'):  void

@@ -31,7 +31,7 @@
           <el-button
             type="success" :icon="CircleCheck"
             :loading="submitting === 'approve'"
-            :disabled="iframeLocked"
+            :disabled="iframeLocked || nextStepLoading"
             @click="openApproveDialog"
           >
             <span v-if="iframeLocked">等待表单…</span>
@@ -71,8 +71,8 @@
                 <span class="business-context-description">{{ taskInfo?.actionDescription || taskInfo?.taskName }}</span>
               </div>
               <div class="business-context-meta">
-                <span>发起人：{{ taskInfo?.createdBy || '--' }}</span>
-                <span>当前处理人：{{ taskInfo?.assignee || '--' }}</span>
+                <span>发起人：{{ formatWorkflowUser(taskInfo?.createdBy, taskInfo?.createdByName) || '—' }}</span>
+                <span>当前处理人：{{ formatWorkflowUser(taskInfo?.assignee, taskInfo?.assigneeName) || '—' }}</span>
                 <span v-if="taskInfo?.dueDate" :class="{ 'is-overdue': taskInfo?.isOverdue }">
                   截止时间：{{ formatContextTime(taskInfo.dueDate) }}
                 </span>
@@ -124,7 +124,7 @@
 
             <!-- ── 选人区：手风琴收起 ── -->
             <div
-              v-if="!readonly && (gatewayGroups.length || activeSlots.length)"
+              v-if="!readonly && (gatewayGroups.length || activeSlots.length || nextStepLoading || nextStepError || nextStep?.message)"
               class="slot-section"
               :class="{ 'is-collapsed': slotCollapsed }"
             >
@@ -136,7 +136,7 @@
                     <circle cx="9" cy="7" r="4"/>
                     <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>
                   </svg>
-                  下一节点处理人
+                  后续路径与处理人
                   <span v-if="totalSelectedCount" class="slot-selected-badge">已选 {{ totalSelectedCount }} 人</span>
                   <span v-if="hasUnfilledRequired" class="slot-required-badge">有未填项</span>
                 </span>
@@ -152,6 +152,13 @@
 
               <!-- 折叠内容 -->
               <div class="slot-collapse-body">
+                <el-alert
+                  v-if="nextStepLoading || nextStepError || nextStep?.message"
+                  :title="nextStepError || (nextStepLoading ? '正在确定后续路径…' : nextStep.message)"
+                  :type="nextStepError ? 'error' : nextStep?.resolved ? 'success' : 'info'"
+                  :closable="false"
+                />
+                <el-button v-if="nextStepError" text @click="refreshNextStep">重新读取路径</el-button>
                 <div
                   v-for="group in gatewayGroups"
                   :key="group.variable"
@@ -159,46 +166,53 @@
                 >
                   <div class="gateway-choice__head">
                     <span class="gateway-choice__title">{{ group.label }}</span>
-                    <span class="gateway-choice__hint">请选择后查看对应推荐人员</span>
+                    <span class="gateway-choice__hint">选择后确认后续路径</span>
                   </div>
                   <div class="gateway-choice__options">
                     <button
                       v-for="option in group.options"
-                      :key="option.value"
+                      :key="JSON.stringify(option.value)"
                       type="button"
                       class="gateway-choice__option"
-                      :class="{ 'is-active': String(flowVars[group.variable] ?? '') === option.value }"
+                      :class="{ 'is-active': Object.is(branchValue(group), option.value) }"
                       @click="selectGatewayOption(group.variable, option.value)"
                     >
                       <span class="gateway-choice__option-main">{{ option.label }}</span>
-                      <span v-if="option.slotLabels.length" class="gateway-choice__option-sub">
-                        {{ option.slotLabels.join(' / ') }}
+                      <span v-if="option.targetNames?.length" class="gateway-choice__option-sub">
+                        {{ option.targetNames.join(' / ') }}
                       </span>
                     </button>
                   </div>
+                  <el-input
+                    v-if="!group.options.length"
+                    :model-value="branchInputText(group)"
+                    :placeholder="group.type === 'number' ? '请输入数字' : '请输入分支值'"
+                    @change="setBranchInput(group, $event)"
+                  />
                 </div>
 
                 <div
                   v-for="slot in activeSlots"
-                  :key="slot.slotKey"
+                  :key="slot.nodeId"
                   class="slot-item"
                 >
                   <SelectedUserBar
-                    :users="slotSelections[slot.slotKey] || []"
-                    :label="slot.label + (slot.required ? ' *' : '')"
+                    :users="slotSelections[slot.nodeId] || []"
+                    :label="slot.label"
                     :restrict-to-recommended="slot.restrictToRecommended"
-                    :required="slot.required"
-                    @remove="removeSlotUser(slot.slotKey, $event)"
+                    :required="true"
+                    @remove="removeSlotUser(slot.nodeId, $event)"
                     @click-add="openSlotSelector(slot)"
                   />
                   <DefaultAssigneeBar
                     v-if="getSlotCandidates(slot).length"
                     :candidates="getSlotCandidates(slot)"
-                    :used-ids="(slotSelections[slot.slotKey] || []).map(u => u.workNo ?? u.id)"
+                    :used-ids="(slotSelections[slot.nodeId] || []).map(u => u.workNo ?? u.id)"
                     :restrict-to-recommended="slot.restrictToRecommended"
+                    :multiple="slot.mode !== 'single'"
                     :label="slot.label"
-                    @use-one="useSlotCandidate(slot.slotKey, $event)"
-                    @use-all="useAllSlotCandidates(slot.slotKey)"
+                    @use-one="useSlotCandidate(slot.nodeId, $event)"
+                    @use-all="useAllSlotCandidates(slot.nodeId)"
                   />
                 </div>
               </div>
@@ -213,7 +227,7 @@
             <div class="flow-meta-bar" v-if="flowRenderData">
               <span class="fmb-item">
                 <span class="fmb-label">发起人</span>
-                <span class="fmb-val">{{ flowRenderData.createdBy }}</span>
+                <span class="fmb-val">{{ formatWorkflowUser(flowRenderData.createdBy, flowRenderData.createdByName) || '—' }}</span>
               </span>
               <span class="fmb-sep" />
               <span class="fmb-item">
@@ -348,7 +362,13 @@
           <template #title>转派后，该任务将从您的待办中移除，由新处理人继续审批</template>
         </el-alert>
       </div>
-      <ContactSelector
+      <el-select v-if="taskInfo?.restrictToRecommended" :model-value="reassignTarget?.workNo"
+        placeholder="从当前节点候选名单中选择"
+        @update:model-value="reassignTarget = asPerson($event)">
+        <el-option v-for="user in taskInfo?.assignmentCandidates || []"
+          :key="user" :value="user" :label="asPerson(user).name" />
+      </el-select>
+      <ContactSelector v-else
         :org-list="orgList"
         :user-list="userList"
         :multiple="false"
@@ -376,9 +396,11 @@
       class="slot-selector-dialog"
     >
       <ContactSelector
+        v-if="selectorVisible"
+        :key="activeSelectorSlot?.nodeId || 'selector'"
         :org-list="orgList"
         :user-list="userList"
-        :multiple="activeSelectorSlot?.mode === 'multiple'"
+        :multiple="activeSelectorSlot?.mode !== 'single'"
         @confirm="handleSlotSelectorConfirm"
         @cancel="selectorVisible = false"
       />
@@ -396,14 +418,19 @@ import ContactSelector     from '/@/components/ContactSelector.vue'
 import FlowGraph           from './Flowgraph.vue'
 import IframeErrorFallback from './IframeErrorFallback.vue'
 import SelectedUserBar     from './SelectedUserBar.vue'
+import { formatWorkflowUser } from '/@/workflow-shared/workflowUtils.js'
 import DefaultAssigneeBar  from './Defaultassigneebar.vue'
 import { completeTask, reassignTask } from '/@/api/workflow/processApi'
+import { previewWorkbenchNextStep } from '/@/api/workflow/workbenchApi'
+import { workflowBranchGroups, parseBranchInput } from '/@/workflow-shared/workflowBranchChoices.js'
 import { statusTagType, statusLabel, formatDate } from '/@/workflow-shared/workflowUtils.js'
 import { businessTypeMap, priorityMap } from '/@/components/todo/workflowConstants'
 import { mockOrgList, mockUserList } from '/@/components/todo/mockData.js'
 import { onIframeEvent } from '/@/utils/iframeBridge'
+import { createEmbedTokenReader, onEmbedTokenRequest, pushEmbedToken } from '/@/utils/embedTokenProvider'
 
 const adminInfo = useAdminInfo()
+const readEmbedToken = createEmbedTokenReader()
 
 // ── Props ──────────────────────────────────────────────────────
 const props = defineProps({
@@ -453,6 +480,7 @@ function handleIframeLoad() {
   iframeLoading.value = false
   resetBridgeState()
   if (!iframeEl.value) return
+  void pushEmbedToken(iframeEl.value, readEmbedToken)
 
   const unsubLoading = onIframeEvent(iframeEl.value, 'formLoading', () => {
     iframeLocked.value    = true
@@ -553,132 +581,124 @@ const slotCollapsed = ref(true)
 //  选人区逻辑
 // ══════════════════════════════════════════════════════════════
 
-function evaluateCondition(condition, variables) {
-  if (!condition) return true
-  try {
-    const negate = condition.startsWith('!')
-    const expr   = negate ? condition.slice(1) : condition
-    const eqIdx  = expr.indexOf('==') >= 0 ? expr.indexOf('==') : expr.indexOf('=')
-    const eqLen  = expr.indexOf('==') >= 0 ? 2 : 1
-    if (eqIdx < 0) {
-      const exists = variables[expr.trim()] != null
-      return negate ? !exists : exists
-    }
-    const varName  = expr.slice(0, eqIdx).trim()
-    const expected = expr.slice(eqIdx + eqLen).trim()
-    const actual   = String(variables[varName] ?? '')
-    const boolMap  = { true: true, false: false }
-    const eLower   = expected.toLowerCase()
-    const aLower   = actual.toLowerCase()
-    const matched  = (eLower in boolMap && aLower in boolMap)
-      ? boolMap[aLower] === boolMap[eLower]
-      : aLower === eLower
-    return negate ? !matched : matched
-  } catch { return true }
-}
-
 const flowVars = ref({})
-
-function parseGatewayCondition(condition) {
-  if (!condition) return null
-  const expr  = condition.startsWith('!') ? condition.slice(1) : condition
-  const eqIdx = expr.indexOf('==') >= 0 ? expr.indexOf('==') : expr.indexOf('=')
-  const eqLen = expr.indexOf('==') >= 0 ? 2 : 1
-  if (eqIdx < 0) return null
-  const variable = expr.slice(0, eqIdx).trim()
-  const value    = expr.slice(eqIdx + eqLen).trim()
-  if (!variable || !value) return null
-  return { variable, value }
+const completionVariables = computed(() => ({ ...iframeFormVars.value, ...flowVars.value }))
+const nextStep = ref(null)
+const nextStepLoading = ref(false)
+const nextStepError = ref('')
+let nextStepVersion = 0
+let nextStepTimer
+let lastResolvedPreviewKey = ''
+const gatewayGroups = computed(() => workflowBranchGroups(nextStep.value))
+const branchValue = group => Object.prototype.hasOwnProperty.call(completionVariables.value, group.variable) ? completionVariables.value[group.variable] : group.value
+const branchInputText = group => {
+  const value = branchValue(group)
+  return value === undefined ? '' : group.type === 'string' ? value : JSON.stringify(value)
 }
 
-function gatewayValueLabel(value) {
-  const n = String(value).toLowerCase()
-  if (n === 'true') return '是'
-  if (n === 'false') return '否'
-  return String(value)
+function setBranchInput(group, text) {
+  try {
+    const value = parseBranchInput(text, group.type)
+    if (value === undefined) {
+      const variables = { ...flowVars.value }
+      delete variables[group.variable]
+      flowVars.value = variables
+    } else selectGatewayOption(group.variable, value)
+  } catch (error) { ElMessage.warning(error.message || '分支值格式不正确') }
 }
 
-function coerceGatewayValue(value) {
-  const n = String(value).toLowerCase()
-  if (n === 'true') return true
-  if (n === 'false') return false
-  return value
+function previewCacheKey(task, vars) {
+  if (!task?.taskId) return ''
+  const sorted = Object.keys(vars || {}).sort().reduce((acc, k) => {
+    acc[k] = vars[k]
+    return acc
+  }, {})
+  return `${task.processInstanceId || ''}::${task.taskId}::${JSON.stringify(sorted)}`
 }
 
-const gatewayGroups = computed(() => {
-  const groupMap = new Map()
-  ;(props.taskInfo?.requiredSlots ?? []).forEach(slot => {
-    const parsed = parseGatewayCondition(slot.conditionalOn)
-    if (!parsed) return
-    if (!groupMap.has(parsed.variable)) {
-      groupMap.set(parsed.variable, {
-        variable: parsed.variable,
-        label: `分支选择：${parsed.variable}`,
-        options: new Map(),
-      })
+async function refreshNextStep() {
+  clearTimeout(nextStepTimer)
+  const version = ++nextStepVersion
+  const task = props.taskInfo
+  if (!props.modelValue || props.readonly || !task?.taskId) return false
+  const varsSnapshot = completionVariables.value
+  const requestKey = previewCacheKey(task, varsSnapshot)
+  nextStepLoading.value = true
+  nextStepError.value = ''
+  try {
+    const preview = await previewWorkbenchNextStep(task.processInstanceId, task.businessId, task.taskId, varsSnapshot)
+    if (version !== nextStepVersion) return false
+    nextStep.value = preview
+    lastResolvedPreviewKey = preview.resolved ? requestKey : ''
+    if (preview.variables.some(variable => !variable.readOnly)) slotCollapsed.value = false
+    return preview.resolved
+  } catch (error) {
+    if (version === nextStepVersion) {
+      lastResolvedPreviewKey = ''
+      nextStepError.value = error.response?.data?.message || error.message || '读取后续路径失败'
     }
-    const group = groupMap.get(parsed.variable)
-    if (!group.options.has(parsed.value)) {
-      group.options.set(parsed.value, { value: parsed.value, label: gatewayValueLabel(parsed.value), slotLabels: [] })
-    }
-    const option = group.options.get(parsed.value)
-    const slotLabel = slot.label || slot.slotKey
-    if (slotLabel && !option.slotLabels.includes(slotLabel)) option.slotLabels.push(slotLabel)
-  })
-  return Array.from(groupMap.values()).map(g => ({ ...g, options: Array.from(g.options.values()) }))
-})
+    return false
+  } finally {
+    if (version === nextStepVersion) nextStepLoading.value = false
+  }
+}
 
 function selectGatewayOption(variable, value) {
-  flowVars.value = { ...flowVars.value, [variable]: coerceGatewayValue(value) }
+  flowVars.value = { ...flowVars.value, [variable]: value }
 }
 
 const activeSlots = computed(() =>
-  (props.taskInfo?.requiredSlots ?? [])
-    .filter(s => evaluateCondition(s.conditionalOn, flowVars.value))
-    .map(s => ({
-      ...s,
-      restrictToRecommended:
-        s.restrictToRecommended ?? props.taskInfo?.restrictToRecommended?.[s.slotKey] ?? false,
-    }))
+  (nextStep.value?.resolved && !nextStepError.value && !nextStep.value.requiresPresetAssignees ? nextStep.value.assignments : [])
 )
 
-function getSlotCandidates(slot) {
-  const rec    = props.taskInfo?.slotRecommendedUsers ?? {}
-  const rawIds = rec[slot.slotKey] ?? []
-  const ids    = Array.isArray(rawIds) ? rawIds : []
-  return ids.map(id => {
-    const workNo = String(id)
-    return userList.find(u => u.workNo === workNo || u.id === workNo) ?? { id: workNo, workNo, name: workNo, position: '推荐人员' }
-  })
+function getSlotCandidates(node) {
+  return node.candidates.map(id => asPerson(id))
+}
+
+function asPerson(id) {
+  const workNo = String(id)
+  return userList.find(u => u.workNo === workNo || u.id === workNo) ?? { id: workNo, workNo, name: workNo }
 }
 
 // ── 已选人数统计 ──────────────────────────────────────────────
 const totalSelectedCount = computed(() =>
-  activeSlots.value.reduce((sum, s) => sum + (slotSelections.value[s.slotKey]?.length ?? 0), 0)
+  activeSlots.value.reduce((sum, s) => sum + (slotSelections.value[s.nodeId]?.length ?? 0), 0)
 )
 
 const hasUnfilledRequired = computed(() =>
-  activeSlots.value.some(s => s.required && !(slotSelections.value[s.slotKey]?.length))
+  activeSlots.value.some(s => !(slotSelections.value[s.nodeId]?.length))
 )
 
 const slotSelections = ref({})
 
 watch(() => props.taskInfo, () => {
-  const init = {}
-  ;(props.taskInfo?.requiredSlots ?? []).forEach(s => { init[s.slotKey] = [] })
-  slotSelections.value = init
+  lastResolvedPreviewKey = ''
+  slotSelections.value = {}
   flowVars.value       = {}
+  nextStep.value       = null
+  nextStepError.value  = ''
   slotCollapsed.value  = true
   resetBridgeState()
 }, { immediate: true })
 
+watch([() => props.modelValue, () => props.taskInfo?.taskId, completionVariables], () => {
+  clearTimeout(nextStepTimer)
+  nextStepVersion++
+  lastResolvedPreviewKey = ''
+  if (!props.modelValue || props.readonly || !props.taskInfo?.taskId) {
+    nextStepLoading.value = false
+    nextStep.value = null
+    return
+  }
+  nextStepLoading.value = true
+  nextStepTimer = setTimeout(refreshNextStep, 200)
+}, { deep: true, immediate: true, flush: 'sync' })
+
 watch(activeSlots, (slots) => {
-  const activeKeys = new Set(slots.map(s => s.slotKey))
-  const cleaned    = {}
-  Object.keys(slotSelections.value).forEach(key => {
-    cleaned[key] = activeKeys.has(key) ? slotSelections.value[key] : []
-  })
-  slotSelections.value = cleaned
+  slotSelections.value = Object.fromEntries(slots.map(node => [
+    node.nodeId, slotSelections.value[node.nodeId] ?? node.defaultUsers.map(asPerson),
+  ]))
+
 })
 
 function removeSlotUser(slotKey, user) {
@@ -687,6 +707,11 @@ function removeSlotUser(slotKey, user) {
 }
 
 function useSlotCandidate(slotKey, candidate) {
+  const slot = activeSlots.value.find(s => s.nodeId === slotKey)
+  if (slot?.mode === 'single') {
+    slotSelections.value[slotKey] = [candidate]
+    return
+  }
   const current = slotSelections.value[slotKey] ?? []
   const uid = candidate.workNo ?? candidate.id
   if (current.some(u => (u.workNo ?? u.id) === uid)) return
@@ -694,9 +719,13 @@ function useSlotCandidate(slotKey, candidate) {
 }
 
 function useAllSlotCandidates(slotKey) {
-  const slot       = activeSlots.value.find(s => s.slotKey === slotKey)
+  const slot       = activeSlots.value.find(s => s.nodeId === slotKey)
   if (!slot) return
   const candidates = getSlotCandidates(slot)
+  if (slot.mode === 'single') {
+    if (candidates.length > 0) slotSelections.value[slotKey] = [candidates[0]]
+    return
+  }
   const current    = slotSelections.value[slotKey] ?? []
   const usedIds    = new Set(current.map(u => u.workNo ?? u.id))
   const toAdd      = candidates.filter(c => !usedIds.has(c.workNo ?? c.id))
@@ -714,7 +743,8 @@ function openSlotSelector(slot) {
 
 function handleSlotSelectorConfirm(users) {
   if (!activeSelectorSlot.value) return
-  slotSelections.value[activeSelectorSlot.value.slotKey] = users
+  const selected = activeSelectorSlot.value.mode === 'single' ? users.slice(0, 1) : users
+  slotSelections.value[activeSelectorSlot.value.nodeId] = selected
   selectorVisible.value = false
 }
 
@@ -733,29 +763,40 @@ const quickComments = [
 ]
 
 // 点"同意"按钮：先做前置校验，通过后弹意见框
-function openApproveDialog() {
+async function validateApproval() {
   // bridge 错误拦截
   if (iframeFormError.value) {
     ElMessage.warning(iframeFormError.value)
-    return
+    return false
   }
 
-  // 网关校验（需要在意见框之前，避免用户填完意见才发现分支没选）
-  for (const group of gatewayGroups.value) {
-    if (flowVars.value[group.variable] == null || flowVars.value[group.variable] === '') {
-      ElMessage.warning(`请选择「${group.label}」`)
-      return
-    }
+  const currentKey = previewCacheKey(props.taskInfo, completionVariables.value)
+  const alreadyResolved = Boolean(
+    currentKey
+    && lastResolvedPreviewKey === currentKey
+    && nextStep.value?.resolved
+    && !nextStepLoading.value
+    && !nextStepError.value
+  )
+  if (!alreadyResolved && !await refreshNextStep()) {
+    slotCollapsed.value = false
+    ElMessage.warning(nextStepError.value || nextStep.value?.message || '请先确定后续路径')
+    return false
   }
 
   // 选人校验
   for (const slot of activeSlots.value) {
-    const selected = slotSelections.value[slot.slotKey] ?? []
-    if (slot.required && selected.length === 0) {
+    const selected = slotSelections.value[slot.nodeId] ?? []
+    if (selected.length === 0) {
       // 有未填项时自动展开选人区
       slotCollapsed.value = false
       ElMessage.warning(`「${slot.label}」至少需要选择 1 人`)
-      return
+      return false
+    }
+    if (slot.mode === 'single' && selected.length > 1) {
+      slotCollapsed.value = false
+      ElMessage.warning(`「${slot.label}」为单人办理节点，仅支持选择 1 人`)
+      return false
     }
     if (slot.restrictToRecommended && selected.length > 0) {
       const candidateIds = new Set(getSlotCandidates(slot).map(u => u.workNo ?? u.id))
@@ -763,22 +804,23 @@ function openApproveDialog() {
       if (invalid.length > 0) {
         slotCollapsed.value = false
         ElMessage.warning(`「${slot.label}」只能从推荐人中选择，请移除：${invalid.map(u => u.name).join('、')}`)
-        return
+        return false
       }
     }
   }
 
-  // 所有前置校验通过，弹审批意见框
+  return true
+}
+
+async function openApproveDialog() {
+  if (!await validateApproval()) return
   approveComment.value       = ''
   approveDialogVisible.value = true
 }
 
 // 确认同意（意见框里提交）
 const handleApprove = async () => {
-  // 合并 iframe 业务变量
-  if (Object.keys(iframeFormVars.value).length) {
-    flowVars.value = { ...iframeFormVars.value, ...flowVars.value }
-  }
+  if (!await validateApproval()) return
 
   submitting.value = 'approve'
   try {
@@ -787,11 +829,10 @@ const handleApprove = async () => {
       taskId:       props.taskInfo.taskId,
       action:       1,
       comment:      approveComment.value || undefined,
-      nextSlotSelections: activeSlots.value.map(slot => ({
-        slotKey: slot.slotKey,
-        users:   (slotSelections.value[slot.slotKey] ?? []).map(u => u.workNo ?? u.id),
-      })),
-      businessVariables: Object.keys(flowVars.value).length ? { ...flowVars.value } : undefined,
+      nextAssignees: Object.fromEntries(activeSlots.value.map(node => [
+        node.nodeId, (slotSelections.value[node.nodeId] ?? []).map(u => u.workNo ?? u.id),
+      ])),
+      businessVariables: Object.keys(completionVariables.value).length ? { ...completionVariables.value } : undefined,
     })
     ElMessage.success('审批成功')
     approveDialogVisible.value = false
@@ -829,7 +870,7 @@ const handleReject = async () => {
       rejectCode:         rejectForm.value.rejectCode,
       rejectReason:       rejectForm.value.rejectReason,
       comment:            rejectForm.value.rejectReason,
-      nextSlotSelections: [],
+      nextAssignees: {},
     })
     ElMessage.success('已驳回')
     rejectDialogVisible.value = false
@@ -896,13 +937,18 @@ const formatContextTime = (value) => {
   return date.toLocaleString('zh-CN', { hour12: false })
 }
 
+let stopEmbedAuth
 onMounted(() => {
+  stopEmbedAuth = onEmbedTokenRequest(() => [iframeEl.value], readEmbedToken)
   document.addEventListener('fullscreenchange', syncIframeFullscreenState)
   document.addEventListener('webkitfullscreenchange', syncIframeFullscreenState)
   document.addEventListener('MSFullscreenChange', syncIframeFullscreenState)
 })
 
 onBeforeUnmount(() => {
+  stopEmbedAuth?.()
+  clearTimeout(nextStepTimer)
+  nextStepVersion++
   document.removeEventListener('fullscreenchange', syncIframeFullscreenState)
   document.removeEventListener('webkitfullscreenchange', syncIframeFullscreenState)
   document.removeEventListener('MSFullscreenChange', syncIframeFullscreenState)

@@ -315,6 +315,9 @@ const mockOrgList = [
 ]
 
 const mockUserList = [
+  { id: 'u_196045', name: '付子强',         workNo: '196045', phone: '13800196045', position: '实战测试账号', orgId: 'org-1-1' },
+  { id: 'u_296106', name: '张倩',           workNo: '296106', phone: '13800296106', position: '实战测试账号', orgId: 'org-1-1' },
+  { id: 'u_100379', name: '测试用户100379', workNo: '100379', phone: '13800100379', position: '实战测试账号', orgId: 'org-1-1' },
   { id: 'u001', name: '张三',   workNo: '196001', phone: '13800000001', position: '前端工程师', orgId: 'org-1-1' },
   { id: 'u002', name: '李四',   workNo: '196002', phone: '13800000002', position: '后端工程师', orgId: 'org-1-1' },
   { id: 'u003', name: '王五',   workNo: '196003', phone: '13800000003', position: '产品经理',   orgId: 'org-1-2' },

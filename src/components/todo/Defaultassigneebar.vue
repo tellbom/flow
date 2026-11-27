@@ -21,14 +21,17 @@
       <div class="dab-title-block">
         <span class="dab-title">{{ label || '推荐处理人' }}</span>
         <span class="dab-hint">
-          {{ restrictToRecommended
-            ? '范围已锁定，只能从以下人员中选择'
-            : '以下为推荐人，可直接使用或重新选择' }}
+          {{ !multiple
+            ? (restrictToRecommended ? '单人办理且范围已锁定，请选择 1 位推荐人' : '单人办理节点，请点击下方「使用」选择 1 人或重新选择')
+            : (restrictToRecommended
+              ? '范围已锁定，只能从以下人员中选择'
+              : '以下为推荐人，可直接使用或重新选择') }}
         </span>
       </div>
 
       <!-- 右侧操作 -->
       <button
+        v-if="multiple || candidates.length === 1"
         type="button"
         class="dab-use-all-btn"
         @click="emit('use-all')"
@@ -113,6 +116,7 @@ const props = defineProps({
   candidates:            { type: Array,   default: () => [] },
   usedIds:               { type: Array,   default: () => [] },
   restrictToRecommended: { type: Boolean, default: false     },
+  multiple:              { type: Boolean, default: true      },
   label:                 { type: String,  default: ''        },
 })
 

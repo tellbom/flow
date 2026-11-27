@@ -7,6 +7,8 @@ import { transformSync } from 'esbuild'
 import * as Vue from 'vue'
 import * as links from '../../src/workflow-shared/workflowDeepLink.js'
 import * as history from '../../src/workflow-shared/approvalHistory.js'
+import * as workflowUtils from '../../src/workflow-shared/workflowUtils.js'
+import * as processFilters from '../../src/workflow-shared/processFilters.js'
 
 // Mount the real page setup with Vue lifecycle/watchers. Only UI children and external APIs are doubled.
 const require = createRequire(import.meta.url)
@@ -26,6 +28,8 @@ function mountPage(name, query, api) {
         '/@/api/workflow/processApi': api,
         '/@/workflow-shared/workflowDeepLink.js': links,
         '/@/workflow-shared/approvalHistory.js': history,
+        '/@/workflow-shared/workflowUtils.js': workflowUtils,
+        '/@/workflow-shared/processFilters.js': processFilters,
         '/@/components/todo/workflowConstants': { businessTypeMap: {}, priorityMap: {} },
         '@element-plus/icons-vue': {},
     }
@@ -53,7 +57,7 @@ async function flush() {
 
 test('真实待办页初次挂载自动打开 taskId 指定的任务，并保留选人/表单契约', async () => {
     const row = { businessId: 'A', taskId: 'T1', pageUrl: 'https://forms.example/approve',
-        requiredSlots: [{ slotKey: 'reviewer' }], slotRecommendedUsers: { reviewer: ['EMP_2'] }, restrictToRecommended: { reviewer: true } }
+        assignmentCandidates: ['EMP_2'], restrictToRecommended: true }
     const page = mountPage('MyTodo', { businessId: 'A', taskId: 'T1', type: 'todo' }, {
         getPendingTasks: async () => ({ items: [row], total: 1 }),
         getFlowRender: async () => ({ businessId: 'A', completedRecords: [] }),
@@ -63,8 +67,8 @@ test('真实待办页初次挂载自动打开 taskId 指定的任务，并保留
         assert.equal(page.state.drawerVisible, true)
         assert.equal(page.state.currentTask.taskId, 'T1')
         assert.equal(page.state.currentTask.pageUrl, 'https://forms.example/approve')
-        assert.deepEqual(page.state.currentTask.requiredSlots, [{ slotKey: 'reviewer' }])
-        assert.deepEqual(page.state.currentTask.slotRecommendedUsers, { reviewer: ['EMP_2'] })
+        assert.equal(page.state.currentTask.restrictToRecommended, true)
+        assert.deepEqual(page.state.currentTask.assignmentCandidates, ['EMP_2'])
         assert.equal(page.state.currentFlowData.businessId, 'A')
     } finally { page.app.unmount() }
 })

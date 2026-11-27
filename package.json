@@ -9,7 +9,8 @@
         "lint": "eslint .",
         "lint-fix": "eslint --fix .",
         "format": "npx prettier --write .",
-        "typecheck": "vue-tsc --noEmit"
+        "typecheck": "vue-tsc --noEmit",
+        "test:workbench": "node --test tests/workflow-workbench.test.mjs"
     },
     "dependencies": {
         "@antv/graphlib": "^2.0.4",
@@ -36,6 +37,8 @@
         "@umoteam/editor": "^8.1.0",
         "@vueuse/core": "10.10.0",
         "axios": "1.7.4",
+        "bpmn-auto-layout": "1.3.0",
+        "bpmn-js": "18.31.0",
         "chart.js": "^4.5.1",
         "chat.js": "^1.0.2",
         "d3": "^7.9.0",

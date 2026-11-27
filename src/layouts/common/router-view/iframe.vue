@@ -14,11 +14,14 @@
 </template>
 
 <script setup lang="ts">
-import { reactive } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { mainHeight as iframeStyle } from '/@/utils/layout'
 import { useRouter } from 'vue-router'
+import { createEmbedTokenReader, onEmbedTokenRequest, pushEmbedToken } from '/@/utils/embedTokenProvider'
 
 const router = useRouter()
+const iframeRef = ref<HTMLIFrameElement | null>(null)
+const readEmbedToken = createEmbedTokenReader()
 
 const state = reactive({
     loading: true,
@@ -27,7 +30,16 @@ const state = reactive({
 
 const hideLoading = () => {
     state.loading = false
+    void pushEmbedToken(iframeRef.value, readEmbedToken)
 }
+
+let stopEmbedAuth: (() => void) | undefined
+onMounted(() => {
+    stopEmbedAuth = onEmbedTokenRequest(() => [iframeRef.value], readEmbedToken)
+})
+onBeforeUnmount(() => {
+    stopEmbedAuth?.()
+})
 </script>
 
 <style scoped lang="scss">

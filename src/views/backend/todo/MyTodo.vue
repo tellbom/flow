@@ -10,7 +10,7 @@
         <div class="page-header-text">
           <h1 class="page-title">我的待办</h1>
           <p class="page-subtitle">
-            共 <span class="count-highlight">{{ total }}</span> 条任务等待处理
+            {{ totalIsExact ? '共' : '本页匹配' }} <span class="count-highlight">{{ total }}</span> 条任务等待处理
           </p>
         </div>
       </div>
@@ -40,6 +40,8 @@
       :table-data="todoList"
       :columns="tableColumns"
       :total="total"
+      :total-is-exact="totalIsExact"
+      :has-more="hasMore"
       :current-page="pagination.pageIndex"
       :page-size="pagination.pageSize"
       :show-operation="true"
@@ -61,6 +63,10 @@
             {{ row.actionDescription || row.nodeDescription || `请处理当前节点：${row.taskName}` }}
           </div>
         </div>
+      </template>
+
+      <template #createdBy="{ row }">
+        {{ formatWorkflowUser(row.createdBy, row.createdByName) || '—' }}
       </template>
 
       <!-- 业务类型列 -->
@@ -108,12 +114,14 @@
       :flow-data-loading="flowDataLoading"
       @approved="handleTaskDone"
       @rejected="handleTaskDone"
+      @reassigned="handleTaskDone"
     />
 
   </div>
 </template>
 
 <script setup>
+import { formatWorkflowUser } from '/@/workflow-shared/workflowUtils.js'
 import { ref, computed, reactive, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -132,6 +140,8 @@ const route = useRoute()
 // ── 状态 ──────────────────────────────────────
 const todoList     = ref([])
 const total        = ref(0)
+const totalIsExact = ref(true)
+const hasMore = ref(false)
 const searchParams = ref({})
 const pagination   = reactive({ pageIndex: 1, pageSize: 20 })
 const loading      = ref(false)
@@ -159,20 +169,13 @@ function syncSearchFromRoute() {
 // ── 搜索字段配置 ──────────────────────────────
 const searchFields = [
   {
-    prop: 'keyword', label: '关键词', type: 'input',
-    placeholder: '任务名称 / 业务ID / 标题', width: '220px',
+    prop: 'businessId', label: '业务 ID', type: 'input',
+    placeholder: '完整业务 ID（精确匹配）', width: '240px',
   },
   {
     prop: 'businessType', label: '业务类型', type: 'select', width: '160px',
     multiple: true,
     options: Object.entries(businessTypeMap).map(([k, v]) => ({ value: k, label: v.label })),
-  },
-  {
-    prop: 'priority', label: '优先级', type: 'select', width: '120px',
-    options: Object.entries(priorityMap).map(([k, v]) => ({ value: k, label: v.label })),
-  },
-  {
-    prop: 'dateRange', label: '创建时间', type: 'daterange', width: '260px',
   },
 ]
 
@@ -180,7 +183,7 @@ const searchFields = [
 const tableColumns = [
   { prop: 'taskName',         label: '业务 / 待办内容', minWidth: 360 },
   { prop: 'businessType',     label: '业务类型',  width: 120    },
-  { prop: 'createdBy',        label: '发起人',    width: 100    },
+  { prop: 'createdBy',        label: '发起人',    minWidth: 145 },
   { prop: 'priority',         label: '优先级',    width: 90     },
   { prop: 'createTime',       label: '待办到达时间', width: 170 },
   { prop: 'dueDate',          label: '截止状态',  width: 150    },
@@ -227,6 +230,8 @@ async function loadTodoList() {
     })
     todoList.value = result.items ?? []
     total.value = result.total ?? 0
+    totalIsExact.value = result.totalIsExact !== false
+    hasMore.value = result.hasMore ?? false
   } catch {
     // processAxios 已统一提示
   } finally {
@@ -277,33 +282,33 @@ const openApproveDrawer = async (row) => {
     businessTitle: row.businessTitle ?? null,
     businessDisplayName: row.businessDisplayName || row.businessTitle || row.businessId,
     createdBy: row.createdBy ?? '',
+    createdByName: row.createdByName ?? null,
     processCreatedTime: row.processCreatedTime,
     processStatus: row.processStatus,
     nodeSemantic:  row.nodeSemantic,
-    roleKey:       row.roleKey ?? '',
     nodeDescription: row.nodeDescription ?? null,
     actionDescription: row.actionDescription || row.nodeDescription || `请处理当前节点：${row.taskName}`,
     assignee: row.assignee ?? null,
+    assigneeName: row.assigneeName ?? null,
     owner: row.owner ?? null,
+    ownerName: row.ownerName ?? null,
     dueDate: row.dueDate ?? null,
     isOverdue: row.isOverdue ?? false,
     pageCode:      row.pageCode,
     pageUrl:       row.pageUrl ?? null,
     priority:      row.priority,
     createTime:    row.createTime,
-    isAfterConvergencePoint: row.isAfterConvergencePoint ?? false,
     canReject:     row.canReject      ?? false,
     canReassign:   row.canReassign    ?? false,
+    restrictToRecommended: row.restrictToRecommended ?? false,
+    assignmentCandidates: row.assignmentCandidates ?? [],
     rejectOptions: row.rejectOptions  ?? [],
-    requiredSlots: row.requiredSlots  ?? [],
-    slotRecommendedUsers: row.slotRecommendedUsers ?? {},
-    restrictToRecommended: row.restrictToRecommended ?? {},
   }
   drawerVisible.value = true
 
   flowDataLoading.value = true
   try {
-    const flow = await getFlowRender(row.businessId)
+    const flow = await getFlowRender(row.businessId, row.processInstanceId)
     if (requestVersion === drawerRequestVersion) currentFlowData.value = flow
   } catch {
     // 流程图加载失败不影响审批操作

@@ -58,6 +58,9 @@ export interface PageResult<T> {
   total:     number
   pageIndex: number
   pageSize:  number
+  hasMore?: boolean
+  nextCursor?: string | null
+  totalIsExact?: boolean
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -66,78 +69,33 @@ export interface PageResult<T> {
 
 export interface DeployNodeSummary {
   taskDefinitionKey: string
-  nodeSemantic:      string
-  pageCode:          string
-  roleKey:           string
-  assigneeMode:      string   // 'single' | 'multiple'
-  callbackUrl:       string
-  canReassign:       boolean
-  slotCount:         number
+  nodeSemantic: string
+  pageCode?: string
+  callbackUrl?: string | null
+  isStarterNode: boolean
+  canReject: boolean
+  canReassign: boolean
+  restrictToRecommended: boolean
 }
 
 export interface DeployBpmnResponse {
   deploymentId:         string
   processDefinitionKey: string
   nodes:                DeployNodeSummary[]
+  deploymentRequestId?: string
+  businessVersion?: string
+  deploymentStatus?: string
+  bpmnSha256?: string
+  reused?: boolean
+  processDefinitionName?: string
+  version?: number
+  deploymentTime?: string
+  nodeSemanticCount?: number
 }
 
-export interface NodeConfigDetail {
-  taskDefinitionKey: string
-  nodeSemantic:      string
-  pageCode:          string
-  roleKey:           string
-  assigneeMode:      string
-  callbackUrl:       string
-  canReject:         boolean
-  canReassign:       boolean
-  rejectOptions:     RejectOption[]
-  isRejectTarget:    boolean
-  rejectCode:        string
-  slots?:            SlotDefinition[]
+export interface NodeConfigDetail extends DeployNodeSummary {
+  rejectOptions: RejectOption[]
 }
-
-// ══════════════════════════════════════════════════════════════
-//  选人槽位定义（PATCH-S01 恢复）
-//  对齐 slotConfig slot 字段（README §1.1）
-//  V1.3：slotKey / roleKey / variableName 三键分离
-// ══════════════════════════════════════════════════════════════
-
-export interface SlotDefinition {
-  /** 全流程唯一槽位标识 */
-  slotKey:               string
-
-  /** 该 slot 的推荐池来源角色 Key */
-  roleKey:               string
-
-  /** 前端展示标签，如"巡察办审核人" */
-  label:                 string
-
-  /** 'single' | 'multiple' */
-  mode:                  string
-
-  /** 对应 Flowable 流程变量名 */
-  variableName:          string
-
-  /** 是否必填（至少选 1 人） */
-  required:              boolean
-
-  /**
-   * 条件表达式，满足时才激活此槽位
-   * 格式：'varName==value' 或 '!varName'
-   * 与后端 SlotVariableConverter.EvaluateCondition 对齐
-   */
-  conditionalOn?:        string
-
-  /**
-   * true = 前端限制可选范围为推荐人
-   * 后端只审计不拦截（hasOutOfRecommendedRange 记录越界）
-   */
-  restrictToRecommended: boolean
-}
-
-// ══════════════════════════════════════════════════════════════
-//  驳回选项（PendingTaskDto / NodeConfigDetail 共用）
-// ══════════════════════════════════════════════════════════════
 
 export interface RejectOption {
   rejectCode:   string
@@ -176,6 +134,7 @@ export interface PendingTaskDto {
 
   /** 发起人工号 */
   createdBy: string | null
+  createdByName?: string | null
 
   /** 流程发起时间 */
   processCreatedTime: string
@@ -204,7 +163,9 @@ export interface PendingTaskDto {
   actionDescription: string
 
   assignee: string | null
+  assigneeName?: string | null
   owner: string | null
+  ownerName?: string | null
   dueDate: string | null
   isOverdue: boolean
 
@@ -221,8 +182,6 @@ export interface PendingTaskDto {
    */
   pageUrl:      string | null
 
-  /** 是否已过不可撤回节点（收敛点后不允许撤回） */
-  isAfterConvergencePoint: boolean
 
   /** 任务创建时间（UTC ISO 字符串） */
   createTime:   string
@@ -235,6 +194,8 @@ export interface PendingTaskDto {
 
   /** 当前节点是否允许转派；只有 true 时展示转派入口 */
   canReassign:  boolean
+  restrictToRecommended?: boolean
+  assignmentCandidates?: string[]
 
   /** 驳回配置列表 */
   rejectOptions: RejectOption[]
@@ -244,7 +205,6 @@ export interface PendingTaskDto {
    * 推荐确认模式下前端据此渲染 SelectedUserBar + DefaultAssigneeBar
    * conditionalOn 不为空的槽位需经 evaluateCondition 后才激活
    */
-  requiredSlots: SlotDefinition[]
 
   /**
    * 下一节点选人池。
@@ -252,7 +212,7 @@ export interface PendingTaskDto {
    * value = 推荐人工号数组
    * V1.3 固定读取规则：slotRecommendedUsers[slot.slotKey] ?? []
    */
-  slotRecommendedUsers: Record<string, string[]>
+
 
   /**
    * 选人范围限制标志（PATCH-S01 新增）
@@ -260,7 +220,6 @@ export interface PendingTaskDto {
    * value = true 表示该槽位只能从推荐人中选择
    * 后端只审计不拦截，前端负责交互约束
    */
-  restrictToRecommended: Record<string, boolean>
 }
 
 export interface GetPendingTasksParams {
@@ -301,13 +260,7 @@ export interface CompleteTaskRequest {
   /** 审批意见（选填） */
   comment?:     string
 
-  /**
-   * 下一节点处理人选择（PATCH-S01 改为必传）
-   * 推荐确认模式：由前端 SelectedUserBar 收集后传入
-   * 无槽位节点：传空数组 []
-   * NextSlotSelections 是 Flowable 中唯一最终生效人员来源
-   */
-  nextSlotSelections: Array<{ slotKey: string; users: string[] }>
+  nextAssignees?: Record<string, string[]>
 
   /**
    * 业务变量（选填）
@@ -331,8 +284,8 @@ export interface CompleteTaskRequest {
 
 export interface ReassignTaskRequest {
   businessId:   string
-  /** 并行节点时必传 */
-  taskId?:      string
+  processInstanceId?: string
+  taskId:       string
   /** 新处理人工号列表（转派场景通常只有一人） */
   newAssignees: string[]
   reason?:      string
@@ -347,29 +300,20 @@ export interface ReassignTaskRequest {
 export interface StartProcessCallback {
   url:             string
   timeoutSeconds?: number
-}
-
-export interface SlotSelection {
-  slotKey: string
-  users:   string[]
-}
-
-export interface AssigneeContractRole {
-  roleKey: string
-  users:   string[]
-}
-
-export interface AssigneeContract {
-  roles: AssigneeContractRole[]
+  retryCount?: number
+  headers?: Record<string, string>
 }
 
 export interface StartProcessRequest {
+  userName?: string
   businessType:       string
   businessId:         string
-  initialSlotSelections?: SlotSelection[]
-  assigneeContract?:  AssigneeContract
+  businessTitle?:    string
+  /** 每次发起意图生成一次，网络重试复用；重新送审时生成新值。 */
+  requestId:         string
+  nodeAssignments?: Record<string, { candidates?: string[]; defaultUsers?: string[]; description?: string }>
   businessVariables?: Record<string, any>
-  callback:           StartProcessCallback
+  callback?:          StartProcessCallback
 }
 
 export interface StartProcessResponse {
@@ -386,6 +330,7 @@ export interface StartProcessResponse {
 
 export interface TerminateProcessRequest {
   businessId: string
+  processInstanceId?: string
   reason:     string
 }
 
@@ -404,10 +349,12 @@ export interface CurrentNodeDto {
   pageCode:      string
   /** 已认领则有值，候选人模式为 null */
   assignee:      string | null
+  assigneeName?: string | null
   candidateUsers: string[]
+  candidateUserNames?: Record<string, string>
   createTime:    string
-  slotRecommendedUsers:  Record<string, string[]>
-  restrictToRecommended: Record<string, boolean>
+
+
 }
 
 /** 选人快照（AuditRecordDto.SlotSelections 元素，对齐 SlotSelectionRecordDto.cs） */
@@ -415,6 +362,7 @@ export interface SlotSelectionRecordDto {
   slotKey: string
   label:   string
   users:   string[]
+  userNames?: Record<string, string>
 }
 
 /**
@@ -422,6 +370,7 @@ export interface SlotSelectionRecordDto {
  * 对齐 AuditRecordDto.cs
  */
 export interface AuditRecordDto {
+  nodeName?: string | null
   /** Flowable Task ID；节点驳回重走后仍保持唯一 */
   taskId:            string
 
@@ -444,6 +393,7 @@ export interface AuditRecordDto {
 
   /** 操作人工号 */
   operatorId:        string
+  operatorName?: string | null
 
   /** 审批意见 */
   comment:           string | null
@@ -468,6 +418,7 @@ export interface AuditRecordDto {
 
   /** 完成任务时推荐人快照（按 slotKey） */
   recommendedUsersSnapshot:      Record<string, string[]>
+  recommendedUserNames?: Record<string, string>
 
   /** 完成任务时限制推荐范围快照（按 slotKey） */
   restrictToRecommendedSnapshot: Record<string, boolean>
@@ -481,6 +432,7 @@ export interface ProcessProgressDto {
   /** running | completed | rejected | terminated | callback_failed */
   status:               string
   createdBy:            string
+  createdByName?: string | null
   createdTime:          string
   completedTime:        string | null
   currentNodes:         CurrentNodeDto[]
@@ -504,6 +456,7 @@ export interface FlowNodeDto {
   /** completed | active | rejected | pending | skipped */
   state:          string
   assignees:      string[]
+  assigneeNames?: Record<string, string>
   completedAt:    string | null
   isMultiInstance: boolean
   x:              number | null
@@ -532,7 +485,9 @@ export interface ActiveTaskRenderDto {
   nodeId:         string
   nodeName:       string
   assignee:       string
+  assigneeName?: string | null
   candidateUsers: string[]
+  candidateUserNames?: Record<string, string>
   createdAt:      string
   waitingSeconds: number
 }
@@ -543,6 +498,7 @@ export interface CompletedRecordRenderDto {
   nodeId:          string
   nodeName:        string
   operatorId:      string
+  operatorName?: string | null
   startTime:       string
   endTime:         string
   durationSeconds: number
@@ -574,6 +530,7 @@ export interface FlowRenderDto {
   /** running | completed | rejected | terminated | callback_failed */
   status:               string
   createdBy:            string
+  createdByName?: string | null
   createdTime:          string
   completedTime:        string | null
   /** 是否有驳回历史（控制前端"驳回轨迹"区域显示） */
@@ -607,12 +564,17 @@ export interface ProcessStatusDto {
 export interface ProcessListItem {
   businessId:        string
   businessType:      string
+  businessTitle?:    string | null
+  processDefinitionKey: string
+  processDefinitionVersion?: number | null
+  approvalRound?: number
   processInstanceId: string
   status:            string
   createdBy:         string
+  createdByName?: string | null
   createdTime:       string
   completedTime:     string | null
-  currentNodeNames:  string[]
+  currentNodeNames?: string[]
 }
 
 export interface GetProcessListParams {
@@ -624,6 +586,10 @@ export interface GetProcessListParams {
   Status?:       string
   createdBy?:    string
   CreatedBy?:    string
+  createdTimeFrom?: string
+  createdTimeTo?: string
+  useCursor?: boolean
+  cursor?: string
   pageIndex?:    number
   PageIndex?:    number
   pageSize?:     number
@@ -643,18 +609,34 @@ export function deployBpmn(formData: FormData) {
       url:     '/api/flowable/bpmn/deploy',
       method:  'POST',
       data:    formData,
+      timeout: 120_000,
       headers: { 'Content-Type': 'multipart/form-data' },
     },
-    { showSuccessMessage: true }
+    { showSuccessMessage: true, responseMode: 'raw' }
   )
 }
 
 /** GET /api/flowable/bpmn/{processDefinitionKey}/nodes */
 export function getBpmnNodes(processDefinitionKey: string) {
   return createProcessRequest<NodeConfigDetail[]>({
-    url:    `/api/flowable/bpmn/${processDefinitionKey}/nodes`,
+    url:    `/api/flowable/bpmn/${encodeURIComponent(processDefinitionKey)}/nodes`,
     method: 'GET',
-  })
+  }, { responseMode: 'raw' })
+}
+
+/** V4 部署是否已激活，返回原始 DTO。 */
+export function getBpmnStartability(processDefinitionKey: string) {
+  return createProcessRequest<{ processDefinitionKey: string; processDefinitionId: string; version: number; canStart: boolean }>({
+    url: `/api/flowable/bpmn/${encodeURIComponent(processDefinitionKey)}/startability`, method: 'GET',
+  }, { responseMode: 'raw' })
+}
+
+export function getBpmnDeploymentStatus(processDefinitionKey: string, businessVersion: string) {
+  return createProcessRequest<{
+    processDefinitionKey: string; businessVersion: string; deploymentRequestId: string; bpmnSha256: string;
+    status: string; completedStep: string; lastError: string | null; processDefinitionId: string;
+    flowableVersion: number | null; canStart: boolean;
+  }>({ url: '/api/flowable/bpmn/deployments/status', method: 'GET', params: { processDefinitionKey, businessVersion } }, { responseMode: 'raw' })
 }
 
 // ── 流程生命周期 ──────────────────────────────────────────────
@@ -675,19 +657,39 @@ export function terminateProcess(data: TerminateProcessRequest) {
   )
 }
 
+export interface ProcessOperationsDto {
+  businessId: string
+  processInstanceId: string
+  flowState: string
+  isLatestRound: boolean
+  isActive: boolean
+  unavailableReason: string | null
+  taskConfigurationWarning?: string | null
+  availableActions: string[]
+  tasks: Array<{
+    taskId: string; taskDefinitionKey: string; taskName: string; assignee: string | null; assigneeName?: string | null;
+    candidateUsers: string[]; candidateUserNames?: Record<string, string>; createTime: string; canReassign: boolean; restrictToRecommended?: boolean; assignmentCandidates?: string[];
+  }>
+}
+
+export function getProcessOperations(businessId: string, processInstanceId: string) {
+  return createProcessRequest<ProcessOperationsDto>({
+    url: `/api/processes/${encodeURIComponent(businessId)}/operations`, method: 'GET', params: { processInstanceId },
+  })
+}
+
 // ── 任务操作 ──────────────────────────────────────────────────
 
 /** GET /api/tasks/pending */
 export function getPendingTasks(params: GetPendingTasksParams = {}) {
   const normalizedParams = {
-    ...params,
-    EmployeeId: params.EmployeeId ?? params.employeeId,
-    Keyword: params.Keyword ?? params.keyword,
-    TaskId: params.TaskId ?? params.taskId,
-    BusinessId: params.BusinessId ?? params.businessId,
-    BusinessType: params.BusinessType ?? params.businessType,
-    PageIndex: params.PageIndex ?? params.pageIndex,
-    PageSize: params.PageSize ?? params.pageSize,
+    employeeId:   params.employeeId   ?? params.EmployeeId,
+    keyword:      params.keyword      ?? params.Keyword,
+    taskId:       params.taskId       ?? params.TaskId,
+    businessId:   params.businessId   ?? params.BusinessId,
+    businessType: params.businessType ?? params.BusinessType,
+    pageIndex:    params.pageIndex    ?? params.PageIndex,
+    pageSize:     params.pageSize     ?? params.PageSize,
   }
 
   return createProcessRequest<PageResult<PendingTaskDto>>({
@@ -701,13 +703,14 @@ export function getPendingTasks(params: GetPendingTasksParams = {}) {
 /**
  * POST /api/tasks/complete
  * action=1 通过，action=2 驳回
- * 推荐确认模式：nextSlotSelections 必传，无槽位节点传 []
+ * v2 契约：nextAssignees 按 BPMN 节点 ID 提交，businessVariables 按需传递
  */
 export function completeTask(data: CompleteTaskRequest) {
   const adminInfo = useAdminInfo()
+  const { EmployeeId, ...rest } = data
   const normalizedData = {
-    ...data,
-    EmployeeId: data.EmployeeId ?? data.employeeId ?? adminInfo.userid,
+    ...rest,
+    employeeId: data.employeeId ?? EmployeeId ?? adminInfo.userid,
   }
 
   return createProcessRequest<null>(
@@ -727,18 +730,20 @@ export function reassignTask(data: ReassignTaskRequest) {
 // ── 流程查询 ──────────────────────────────────────────────────
 
 /** GET /api/processes/{businessId}/progress */
-export function getProcessProgress(businessId: string) {
+export function getProcessProgress(businessId: string, processInstanceId?: string) {
   return createProcessRequest<ProcessProgressDto>({
     url:    `/api/processes/${encodeURIComponent(businessId)}/progress`,
     method: 'GET',
+    params: { processInstanceId },
   })
 }
 
 /** GET /api/processes/{businessId}/flow-render */
-export function getFlowRender(businessId: string) {
+export function getFlowRender(businessId: string, processInstanceId?: string) {
   return createProcessRequest<FlowRenderDto>({
     url:    `/api/processes/${encodeURIComponent(businessId)}/flow-render`,
     method: 'GET',
+    params: { processInstanceId },
   })
 }
 
@@ -746,10 +751,11 @@ export function getFlowRender(businessId: string) {
  * GET /api/processes/{businessId}/audit-history
  * 返回完整 AuditRecordDto[]（包含 pageCode 快照，供 ApplicationViewDrawer 构造历史 iframe URL）
  */
-export function getAuditHistory(businessId: string) {
+export function getAuditHistory(businessId: string, processInstanceId?: string) {
   return createProcessRequest<AuditRecordDto[]>({
     url:    `/api/processes/${encodeURIComponent(businessId)}/audit-history`,
     method: 'GET',
+    params: { processInstanceId },
   })
 }
 
@@ -764,12 +770,16 @@ export function getProcessStatus(businessId: string) {
 /** GET /api/processes */
 export function getProcessList(params: GetProcessListParams = {}) {
   const normalizedParams = {
-    BusinessId:   params.BusinessId   ?? params.businessId,
-    BusinessType: params.BusinessType ?? params.businessType,
-    Status:       params.Status       ?? params.status,
-    CreatedBy:    params.CreatedBy    ?? params.createdBy,
-    PageIndex:    params.PageIndex    ?? params.pageIndex,
-    PageSize:     params.PageSize     ?? params.pageSize,
+    businessId:      params.businessId   ?? params.BusinessId,
+    businessType:    params.businessType ?? params.BusinessType,
+    status:          params.status       ?? params.Status,
+    createdBy:       params.createdBy    ?? params.CreatedBy,
+    createdTimeFrom: params.createdTimeFrom,
+    createdTimeTo:   params.createdTimeTo,
+    useCursor:       params.useCursor,
+    cursor:          params.cursor,
+    pageIndex:       params.pageIndex    ?? params.PageIndex,
+    pageSize:        params.pageSize     ?? params.PageSize,
   }
 
   return createProcessRequest<PageResult<ProcessListItem>>({

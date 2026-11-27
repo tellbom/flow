@@ -73,7 +73,7 @@
       <template #title="{ row }">
         <div class="app-title-cell">
           <div class="app-main">{{ row.businessId }}</div>
-          <div class="app-sub">{{ row.createdBy }}</div>
+          <div class="app-sub">{{ formatWorkflowUser(row.createdBy, row.createdByName) || '—' }}</div>
         </div>
       </template>
 
@@ -155,7 +155,9 @@ import { useAdminInfo } from "/@/stores/adminInfo"
 import Commonsearch         from "/@/components/claudetable/Commonsearch.vue"
 import Commontable          from "/@/components/claudetable/Commontable.vue"
 import ApplicationViewDrawer from "/@/components/todo/ApplicationViewDrawer.vue"
+import { formatWorkflowUser } from '/@/workflow-shared/workflowUtils.js'
 import { buildApplicationHistoryNodes } from "/@/workflow-shared/approvalHistory.js"
+import { processDateRange } from "/@/workflow-shared/processFilters.js"
 import StatusTag from "/@/workflow-shared/StatusTag.vue"
 import {
   getProcessList,
@@ -241,7 +243,7 @@ const searchFields = [
     prop: "keyword",
     label: "关键词",
     type: "input",
-    placeholder: "申请标题 / 业务ID",
+    placeholder: "完整业务 ID（精确匹配）",
     width: "220px",
   },
   {
@@ -290,6 +292,7 @@ async function loadAppList() {
       businessId: searchParams.value.keyword || undefined,
       businessType: searchParams.value.businessType || undefined,
       status: activeStatusFilter.value || searchParams.value.status || undefined,
+      ...processDateRange(searchParams.value.dateRange),
       pageIndex: pagination.pageIndex,
       pageSize: pagination.pageSize,
     })
@@ -342,8 +345,9 @@ const openViewDrawer = async (row, progressSnapshot) => {
 
   currentAppInfo.value = {
     businessId:  snapshot.businessId,
+    processInstanceId: snapshot.processInstanceId,
     title:       snapshot.businessId,
-    applicant:   snapshot.createdBy || "—",
+    applicant:   formatWorkflowUser(snapshot.createdBy, snapshot.createdByName) || "—",
     createdTime: snapshot.createdTime,
     status:      snapshot.status,
   }
@@ -355,8 +359,8 @@ const openViewDrawer = async (row, progressSnapshot) => {
   nodesLoading.value = true
 
   const [flowRes, nodesRes] = await Promise.allSettled([
-    getFlowRender(snapshot.businessId),
-    progressSnapshot ? Promise.resolve(progressSnapshot) : getProcessProgress(snapshot.businessId),
+    getFlowRender(snapshot.businessId, snapshot.processInstanceId),
+    progressSnapshot ? Promise.resolve(progressSnapshot) : getProcessProgress(snapshot.businessId, snapshot.processInstanceId),
   ])
   if (requestVersion !== drawerRequestVersion) return
 
@@ -375,6 +379,7 @@ const openViewDrawer = async (row, progressSnapshot) => {
     nodeName:       node.nodeName ?? "",
     nodeSemantic:   node.nodeSemantic ?? "",
     operator:       node.assignee ?? "",
+    operatorName:   node.assigneeName,
     completedAt:    null,
     approveComment: null,
     pageCode:       node.pageCode ?? null,
@@ -399,7 +404,7 @@ const confirmWithdraw = (row) => {
     }
   )
     .then(async () => {
-      await terminateProcess({ businessId: row.businessId, reason: "申请人主动撤回" })
+      await terminateProcess({ businessId: row.businessId, processInstanceId: row.processInstanceId, reason: "申请人主动撤回" })
       ElMessage.success("撤回成功")
       loadAppList()
     })

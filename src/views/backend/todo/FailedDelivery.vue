@@ -317,7 +317,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Warning, Search, ArrowDown, RefreshRight, InfoFilled } from '@element-plus/icons-vue'
 import { getFailedDeliveries, getFailedDeliveryDetail, retryFailedDelivery, cancelFailedDelivery } from '/@/api/workflow/failedDeliveryApi'
@@ -344,7 +345,18 @@ const rows = ref([])
 const total = ref(0)
 const loading = ref(false)
 const filters = reactive({ businessId: '', processInstanceId: '', status: 'dead_letter' })
+const route = useRoute()
+function syncRouteFilters() {
+    const text = value => typeof value === 'string' ? value : ''
+    filters.businessId = text(route.query.businessId)
+    filters.processInstanceId = text(route.query.processInstanceId)
+    filters.status = typeof route.query.status === 'string' && (route.query.status === '' || statusMap[route.query.status]) ? route.query.status : 'dead_letter'
+}
+syncRouteFilters()
+watch(() => route.query, () => { syncRouteFilters(); pagination.pageIndex = 1; loadList() })
 const pagination = reactive({ pageIndex: 1, pageSize: 20 })
+let listRequestVersion = 0
+onBeforeUnmount(() => { listRequestVersion++ })
 
 const tableRef = ref(null)
 const expandedKeys = ref([])
@@ -376,6 +388,7 @@ const heroStats = computed(() => [
 
 // ── 数据加载 ──
 async function loadList() {
+    const requestVersion = ++listRequestVersion
     loading.value = true
     try {
         const result = await getFailedDeliveries({
@@ -385,13 +398,14 @@ async function loadList() {
             pageIndex: pagination.pageIndex,
             pageSize: pagination.pageSize,
         })
+        if (requestVersion !== listRequestVersion) return
         rows.value = result.items ?? []
         total.value = result.total ?? 0
         expandedKeys.value = []
     } catch {
         // processAxios 已统一提示
     } finally {
-        loading.value = false
+        if (requestVersion === listRequestVersion) loading.value = false
     }
 }
 

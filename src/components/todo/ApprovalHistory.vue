@@ -6,8 +6,8 @@
     </div>
     <el-timeline v-else>
       <el-timeline-item
-        v-for="r in records"
-        :key="r.taskId"
+        v-for="(r, index) in records"
+        :key="`${r.taskId}-${r.outcome}-${index}`"
         :type="outcomeTagType(r.outcome)"
         :timestamp="formatDate(r.endTime)"
         placement="top"
@@ -24,7 +24,7 @@
             </el-tag>
           </div>
           <div class="record-meta">
-            <span><el-icon><User /></el-icon>{{ r.assignee }}</span>
+            <span><el-icon><User /></el-icon>{{ getApprovalRecordOperator(r) || '—' }}</span>
             <span><el-icon><Timer /></el-icon>{{ formatDuration(r.durationSeconds) }}</span>
           </div>
           <div v-if="r.rejectReason" class="record-reason">
@@ -38,6 +38,7 @@
 </template>
 
 <script setup>
+import { getApprovalRecordOperator } from '/@/workflow-shared/approvalHistory.js'
 import { User, Timer, Warning } from '@element-plus/icons-vue'
 import {
   outcomeTagType,

@@ -60,3 +60,31 @@ test('同一节点驳回重走后按 taskId 保留各轮历史', () => {
     assert.equal(map['task-a-1'].operatorId, 'EMP_A1')
     assert.equal(map['task-a-2'].operatorId, 'EMP_A2')
 })
+
+test('历史保留审签人工号，显示姓名与节点中文名', () => {
+    const record = {
+        taskId: 'task-1',
+        taskDefinitionKey: 'review',
+        nodeName: '部门审签',
+        operatorId: 'EMP-002',
+        operatorName: '李四',
+        action: 'approve',
+    }
+    const [node] = buildApplicationHistoryNodes([record])
+
+    assert.equal(getApprovalRecordOperator(record), '李四（EMP-002）')
+    assert.equal(node.operator, 'EMP-002')
+    assert.equal(node.operatorName, '李四')
+    assert.equal(node.nodeName, '部门审签')
+})
+
+test('转派和审批保留独立记录，同一任务沿用同一轮次', () => {
+    const task = { taskId: 'task-1', taskDefinitionKey: 'review' }
+    const nodes = buildApplicationHistoryNodes([
+        { ...task, action: 'reassign', operatorId: 'EMP-003' },
+        { ...task, action: 'approve', operatorId: 'EMP-002' },
+    ])
+
+    assert.notEqual(nodes[0].nodeKey, nodes[1].nodeKey)
+    assert.deepEqual(nodes.map(node => node.round), [1, 1])
+})

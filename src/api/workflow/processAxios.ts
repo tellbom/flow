@@ -12,9 +12,10 @@
  */
 
 import axios from 'axios'
-import type { AxiosRequestConfig, AxiosResponse } from 'axios'
+import type { AxiosRequestConfig } from 'axios'
 import { ElNotification, ElLoading } from 'element-plus'
 import { useAdminInfo } from '/@/stores/adminInfo'
+import { refreshKeycloakToken } from '/@/utils/keycloak'
 
 // ──────────────────────────────────────────────────────────────
 //  类型定义
@@ -36,6 +37,8 @@ export interface ProcessRequestOptions {
   showSuccessMessage?: boolean
   /** 失败时是否 toast，默认 true */
   showErrorMessage?: boolean
+  /** BPMN controller returns its DTO directly; other controllers use ApiResult. */
+  responseMode?: 'envelope' | 'raw'
 }
 
 // ──────────────────────────────────────────────────────────────
@@ -118,17 +121,10 @@ function showHttpError(status?: number, url?: string) {
  * // data 是 response.data.data（已解包）
  * // 失败时抛出 ProcessApiError
  */
-export async function createProcessRequest<T = any>(
-  axiosConfig: AxiosRequestConfig,
-  options: ProcessRequestOptions = {}
-): Promise<T> {
-  const {
-    loading = false,
-    showSuccessMessage = false,
-    showErrorMessage = true,
-  } = options
+let sharedInstance: ReturnType<typeof axios.create> | null = null
 
-  if (loading) openLoading()
+function getProcessAxiosInstance() {
+  if (sharedInstance) return sharedInstance
 
   const instance = axios.create({
     baseURL: getProcessBaseUrl(),
@@ -136,9 +132,10 @@ export async function createProcessRequest<T = any>(
     headers: { 'Content-Type': 'application/json' },
   })
 
-  // ── 请求拦截：注入 Authorization ──
-  instance.interceptors.request.use((config) => {
+  // ── 请求拦截：注入 Authorization（单例拦截器，避免每次请求创建实例）──
+  instance.interceptors.request.use(async (config) => {
     try {
+      await refreshKeycloakToken()
       const adminInfo = useAdminInfo()
       const token = adminInfo.token || ''
       if (token) {
@@ -151,35 +148,33 @@ export async function createProcessRequest<T = any>(
     return config
   })
 
-  // ── 响应拦截 ──
-  instance.interceptors.response.use(
-    (response: AxiosResponse<ProcessApiResponse<T>>) => response,
-    (error) => {
-      if (loading) closeLoading()
-      const status = error?.response?.status
-      const url = error?.config?.url
-      if (showErrorMessage) showHttpError(status, url)
-      return Promise.reject(error)
-    }
-  )
+  sharedInstance = instance
+  return sharedInstance
+}
+
+export async function createProcessRequest<T = any>(
+  axiosConfig: AxiosRequestConfig,
+  options: ProcessRequestOptions = {}
+): Promise<T> {
+  const {
+    loading = false,
+    showSuccessMessage = false,
+    showErrorMessage = true,
+  } = options
+
+  if (loading) openLoading()
+
+  const instance = getProcessAxiosInstance()
 
   try {
     const response = await instance(axiosConfig)
-    if (loading) closeLoading()
+    if (options.responseMode === 'raw') return response.data as T
 
     const body: ProcessApiResponse<T> = response.data
 
     if (!body.success) {
-      if (showErrorMessage) {
-        ElNotification({
-          type: 'error',
-          message: body.message || '操作失败',
-          zIndex: 9999,
-          duration: 4500,
-        })
-      }
       const err = new ProcessApiError(body.message, body.errorCode)
-      return Promise.reject(err)
+      throw err
     }
 
     if (showSuccessMessage && body.message) {
@@ -188,8 +183,15 @@ export async function createProcessRequest<T = any>(
 
     return body.data
   } catch (e) {
-    if (loading) closeLoading()
+    if (showErrorMessage) {
+      const body = axios.isAxiosError(e) ? e.response?.data : undefined
+      const message = body?.message || (e instanceof ProcessApiError ? e.message : '')
+      if (message) ElNotification({ type: 'error', message, zIndex: 9999, duration: 4500 })
+      else showHttpError(axios.isAxiosError(e) ? e.response?.status : undefined, axiosConfig.url)
+    }
     throw e
+  } finally {
+    if (loading) closeLoading()
   }
 }
 

@@ -82,9 +82,9 @@
               :key="t.taskId"
               class="nc-assignee-row"
             >
-              <div class="nc-avatar">{{ t.assignee?.[0] || '?' }}</div>
+              <div class="nc-avatar">{{ (t.assigneeName || t.assignee)?.[0] || '?' }}</div>
               <div class="nc-info">
-                <div class="nc-name">{{ t.assignee }}</div>
+                <div class="nc-name">{{ formatWorkflowUser(t.assignee, t.assigneeName) || t.candidateUsers?.map(id => formatWorkflowUser(id, t.candidateUserNames?.[id])).join('、') || '待认领' }}</div>
                 <div class="nc-meta">等待 {{ fmtWait(t.waitingSeconds) }}</div>
               </div>
               <div class="nc-status-dot nc-dot-pulse"></div>
@@ -95,8 +95,8 @@
           <template v-if="['completed', 'rejected'].includes(hoveredNode.state)">
             <div class="nc-section-title"><el-icon><Finished /></el-icon>审批记录</div>
             <div
-              v-for="r in getNodeRecords(hoveredNode.id)"
-              :key="r.taskId"
+              v-for="(r, index) in getNodeRecords(hoveredNode.id)"
+              :key="`${r.taskId}-${r.outcome}-${index}`"
               class="nc-record-row"
             >
               <div class="nc-avatar" :style="{ background: outcomeAvatarBg(r.outcome) }">
@@ -202,6 +202,7 @@ import {
   Clock, Finished, User, ArrowLeft
 } from '@element-plus/icons-vue'
 import { getApprovalRecordOperator } from '/@/workflow-shared/approvalHistory.js'
+import { formatWorkflowUser } from '/@/workflow-shared/workflowUtils.js'
 
 // ── Props ──────────────────────────────────────────────────────────────
 const props = defineProps({
@@ -280,7 +281,7 @@ const approvedCommentRecords = computed(() =>
     .filter(r => r.outcome === 'approved' && String(r.comment || '').trim())
     .map(r => ({
       ...r,
-      nodeLabel: getNodeLabel(r.nodeId),
+      nodeLabel: r.nodeName || getNodeLabel(r.nodeId),
     }))
 )
 

@@ -1,5 +1,7 @@
+import { formatWorkflowUser } from './workflowUtils.js'
+
 export function getApprovalRecordOperator(record) {
-    return record?.operatorId ?? ''
+    return formatWorkflowUser(record?.operatorId, record?.operatorName)
 }
 
 export function buildAuditHistoryMap(items) {
@@ -11,25 +13,33 @@ export function buildAuditHistoryMap(items) {
 }
 
 export function buildApplicationHistoryNodes(auditHistory) {
-    const roundCounter = {}
+    const roundCounter = new Map()
+    const taskRounds = new Map()
 
-    return (auditHistory ?? []).map((record) => {
+    return (auditHistory ?? []).map((record, index) => {
         const nodeId = record.taskDefinitionKey
-        roundCounter[nodeId] = (roundCounter[nodeId] ?? 0) + 1
-        const round = roundCounter[nodeId]
+        const taskKey = `${nodeId}:${record.taskId}`
+        if (!taskRounds.has(taskKey)) {
+            const round = (roundCounter.get(nodeId) ?? 0) + 1
+            roundCounter.set(nodeId, round)
+            taskRounds.set(taskKey, round)
+        }
 
         return {
-            nodeKey: record.taskId,
+            nodeKey: record.action === 'reassign' ? `${record.taskId}:reassign:${index}` : record.taskId,
+            taskId: record.taskId,
+            action: record.action,
             nodeId,
             nodeName: record.nodeName ?? nodeId,
             nodeSemantic: record.nodeSemantic ?? '',
-            operator: getApprovalRecordOperator(record),
+            operator: record.operatorId ?? '',
+            operatorName: record.operatorName ?? null,
             completedAt: record.operatedAt ?? null,
             approveComment: record.comment ?? null,
             pageCode: record.pageCode ?? null,
             slotSelections: record.slotSelections ?? [],
-            outcome: record.action === 'approve' ? 'approved' : record.action === 'reject' ? 'rejected_return' : '',
-            round,
+            outcome: { approve: 'approved', reject: 'rejected_return', reassign: 'reassigned' }[record.action] ?? '',
+            round: taskRounds.get(taskKey),
         }
     })
 }

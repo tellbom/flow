@@ -58,6 +58,9 @@ export const mockOrgList = [
 // ──────────────────────────────────────────────────────────────
 
 export const mockUserList = [
+  { id: 'u_196045', name: '付子强',         workNo: '196045', phone: '13800196045', position: '实战测试账号', orgId: 'org_001' },
+  { id: 'u_296106', name: '张倩',           workNo: '296106', phone: '13800296106', position: '实战测试账号', orgId: 'org_001' },
+  { id: 'u_100379', name: '测试用户100379', workNo: '100379', phone: '13800100379', position: '实战测试账号', orgId: 'org_001' },
   { id: 'u_001', name: '王局长',   workNo: 'EMP001', phone: '13800000001', position: '局长',     orgId: 'org_001' },
   { id: 'u_002', name: '陈副局长', workNo: 'EMP002', phone: '13800000002', position: '副局长',   orgId: 'org_001' },
   { id: 'u_003', name: '刘科长',   workNo: 'EMP003', phone: '13800000003', position: '科长',     orgId: 'org_003' },

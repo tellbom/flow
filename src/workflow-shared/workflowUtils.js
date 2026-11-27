@@ -2,20 +2,29 @@
  * Workflow utility helpers shared by todo/application workflow views.
  */
 
+export function formatWorkflowUser(userId, userName) {
+  const id = userId?.trim()
+  const name = userName?.trim()
+  if (!name || name === id) return id || ''
+  return id ? `${name}（${id}）` : name
+}
+
 export const statusTagType = (status) =>
   ({
     running:    'primary',
     completed:  'success',
     terminated: 'info',
     rejected:   'danger',
+    callback_failed: 'danger',
   }[status] ?? '')
 
 export const statusLabel = (status) =>
   ({
     running:    '审批中',
     completed:  '已完成',
-    terminated: '已撤回',
+    terminated: '已终止',
     rejected:   '已驳回',
+    callback_failed: '回调失败',
   }[status] ?? status ?? '')
 
 export const outcomeTagType = (outcome) =>
@@ -30,6 +39,7 @@ export const outcomeLabel = (outcome) =>
     approved:           '已通过',
     rejected_terminate: '已驳回终止',
     rejected_return:    '已驳回回退',
+    reassigned:         '已转派',
   }[outcome] ?? outcome ?? '')
 
 export const formatDate = (dt) => {

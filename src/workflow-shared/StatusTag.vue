@@ -50,6 +50,7 @@ const label   = computed(() => statusLabel(props.status))
 .dot-completed  { background: var(--wf-success); }
 .dot-terminated { background: var(--wf-neutral); }
 .dot-rejected   { background: var(--wf-danger); }
+.dot-callback_failed { background: var(--wf-danger); }
 
 @keyframes wf-pulse {
   0%, 100% { opacity: 1; }
